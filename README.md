@@ -33,7 +33,7 @@ Some architectural decisions worth mentioning:
 5. Scoped asset ownership and explicit resource lifetimes.
 6. Separation of engine mechanisms from game-specific logic (policies).
 
-For more elaboration, refer to my TEngine articles in the following [link](yedtheemo.github.io/).
+For more elaboration, refer to my TEngine articles in the following link: <[yedtheemo.github.io](https://yedtheemo.github.io/)>.
 
 ```
 ⠀⠀⠀⠀⠀⣀⣠⣤⣤⣤⣤⣄⣀⠀⠀⠀⠀⠀
