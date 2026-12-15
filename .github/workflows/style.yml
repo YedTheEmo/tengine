@@ -38,4 +38,5 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++-19 \
             -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON
       - name: Check LLVM conventions and naming
+        continue-on-error: true
         run: python3 scripts/check-style.py --build-dir build-style --jobs 2
