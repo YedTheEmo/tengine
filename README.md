@@ -33,6 +33,8 @@ Albeit indirectly, the following resources and projects served as great learning
 
 Besides those, the coding style is drawn heavily from LLVM conventions with minor deviations.
 
+[FTXUI](https://github.com/ArthurSonzogni/FTXUI) was used for the tooling's terminal interface.
+
 ## Architecture
 There is one canonical tool to invoke the engine's development-related commands which is the `tengine` executable. Underneath the hood, we provide a public interface through the header files found in include/. TEngine produces static libraries which will be linked directly with the game executable. The game code must override certain virtual functions provided in the header files.
 
