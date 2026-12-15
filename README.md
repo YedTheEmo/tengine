@@ -9,7 +9,7 @@ A CLI-centric, non-general purpose Game Engine. It is specialized for games of r
 3. Tree-based, branching progression and Dialogue Options
 5. Sprite3Ds (Billboards in a 3D world, inspired by DOOM Classic)
 
-The main features I would put onto the foreground is the fact that there's a TUI editor for both hexmaps, as well as another TUI editor for writing branching stories. These are accessed through the tengine executable illustrated as follows: `./tengine map edit` and './tengine story edit'.
+The main features I would put onto the foreground is the fact that there's a TUI editor for both hexmaps, as well as another TUI editor for writing branching stories. These are accessed through the tengine executable illustrated as follows: `./tengine map edit` and `./tengine story edit`.
 
 ### Map Editor
 ![Map Editor](resources/media/map-editor.gif)
