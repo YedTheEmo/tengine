@@ -106,6 +106,7 @@ static void collision(physics::TriangleMesh &Destination,
   }
 }
 
+// Append a normal-checked triangle to mesh
 static void triangle(assets::MeshData &Mesh, math::Vector3 A, math::Vector3 B,
                      math::Vector3 C, math::Vector3 Facing) {
   auto Normal = math::cross(B - A, C - A);
@@ -116,11 +117,19 @@ static void triangle(assets::MeshData &Mesh, math::Vector3 A, math::Vector3 B,
     Normal = Normal * -1;
   }
   Normal = take(math::normalized(Normal));
+  const bool Planar = std::abs(Normal.Y) >= .5f;
+  const auto UAxis =
+      Planar ? math::Vector3{}
+             : take(math::normalized(math::cross({0, 1, 0}, Normal)));
   const auto Base = static_cast<uint32_t>(Mesh.Vertices.size());
-  for (auto Position : {A, B, C})
+  for (auto Position : {A, B, C}) {
+    const std::array<float, 2> UV =
+        Planar ? std::array<float, 2>{Position.X, Position.Z}
+               : std::array<float, 2>{math::dot(Position, UAxis), -Position.Y};
     Mesh.Vertices.push_back({{Position.X, Position.Y, Position.Z},
-                             {Position.X, Position.Z},
+                             UV,
                              {Normal.X, Normal.Y, Normal.Z}});
+  }
   Mesh.Indices.insert(Mesh.Indices.end(), {Base, Base + 1, Base + 2});
 }
 
