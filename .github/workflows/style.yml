@@ -16,6 +16,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 clang-format-19 clang-tidy-19 ninja-build libvulkan-dev
+      - name: Install slangc
+        run: |
+          SLANG_URL=$(python3 -c '
+          import json, re, urllib.request
+          data = json.load(urllib.request.urlopen("https://api.github.com/repos/shader-slang/slang/releases/latest"))
+          for asset in data["assets"]:
+              if re.fullmatch(r"slang-[^/]+-linux-x86_64\.tar\.gz", asset["name"]):
+                  print(asset["browser_download_url"])
+                  break
+          ')
+          curl -fsSL "$SLANG_URL" -o /tmp/slang.tar.gz
+          sudo mkdir -p /opt/slang
+          sudo tar -xzf /tmp/slang.tar.gz -C /opt/slang
+          echo "/opt/slang/bin" >> "$GITHUB_PATH"
       - name: Check formatting and header guards
         run: python3 scripts/check-style.py --format-only
       - name: Configure compilation database
