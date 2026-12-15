@@ -5,7 +5,8 @@
 namespace tengine::renderer::detail {
 Pipelines::~Pipelines() {
   clear();
-  for (auto *Layout : {SurfaceLayout, OverlayLayout, CompositeLayout})
+  for (auto *Layout :
+       {SurfaceLayout, ShadowLayout, OverlayLayout, CompositeLayout, SkyLayout})
     if (Layout)
       vkDestroyPipelineLayout(GPU.Device, Layout, nullptr);
 }
@@ -14,18 +15,25 @@ void Pipelines::clear() {
   for (auto &[Key, Pipeline] : Custom)
     vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   Custom.clear();
-  for (auto *Pipeline : {Surface, Composite, Quad})
+  for (auto &[Key, Pipeline] : CustomSky)
+    vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  CustomSky.clear();
+  for (auto *Pipeline : {Surface, Shadow, Composite, Quad, Sky})
     if (Pipeline)
       vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  Sky = VK_NULL_HANDLE;
   Quad = VK_NULL_HANDLE;
   Composite = VK_NULL_HANDLE;
+  Shadow = VK_NULL_HANDLE;
   Surface = VK_NULL_HANDLE;
 }
 
 void Pipelines::initialize() {
-  const std::array<std::span<const uint32_t>, 6> Words{
+  const std::array<std::span<const uint32_t>, 10> Words{
       surfaceVertex(),     surfaceFragment(), compositeVertex(),
-      compositeFragment(), quadVertex(),      quadFragment()};
+      compositeFragment(), quadVertex(),      quadFragment(),
+      shadowVertex(),      shadowFragment(),  skyVertex(),
+      skyFragment()};
   for (size_t I = 0; I < Words.size(); ++I) {
     assets::ShaderData Data{I % 2 == 0 ? assets::ShaderStage::Vertex
                                        : assets::ShaderStage::Fragment,
@@ -37,22 +45,29 @@ void Pipelines::initialize() {
       {assets::ShaderStage::Vertex, {Words[4].begin(), Words[4].end()}},
       {assets::ShaderStage::Fragment, {Words[5].begin(), Words[5].end()}},
       defaultQuadInterface()));
-  auto Layout = [&](VkDescriptorSetLayout First, VkDescriptorSetLayout Second,
+  auto Layout = [&](std::span<const VkDescriptorSetLayout> Sets,
                     VkPipelineLayout &Out, bool Push) {
-    const VkDescriptorSetLayout Sets[]{First, Second};
     const VkPushConstantRange Range{VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
     VkPipelineLayoutCreateInfo Info{
         VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    Info.setLayoutCount = 2;
-    Info.pSetLayouts = Sets;
+    Info.setLayoutCount = static_cast<uint32_t>(Sets.size());
+    Info.pSetLayouts = Sets.data();
     Info.pushConstantRangeCount = Push ? 1u : 0u;
     Info.pPushConstantRanges = Push ? &Range : nullptr;
     check(vkCreatePipelineLayout(GPU.Device, &Info, nullptr, &Out),
           "vkCreatePipelineLayout");
   };
-  Layout(GPU.SceneLayout, GPU.TextureLayout, SurfaceLayout, true);
-  Layout(GPU.QuadLayout, GPU.TextureLayout, OverlayLayout, false);
-  Layout(GPU.SceneLayout, GPU.CompositeLayout, CompositeLayout, false);
+  const VkDescriptorSetLayout SurfaceSets[]{GPU.SceneLayout, GPU.TextureLayout};
+  const VkDescriptorSetLayout ShadowSets[]{GPU.SceneLayout};
+  const VkDescriptorSetLayout OverlaySets[]{GPU.QuadLayout, GPU.TextureLayout};
+  const VkDescriptorSetLayout CompositeSets[]{GPU.SceneLayout,
+                                              GPU.CompositeLayout};
+  const VkDescriptorSetLayout SkySets[]{GPU.SkySetLayout, GPU.TextureLayout};
+  Layout(SurfaceSets, SurfaceLayout, true);
+  Layout(ShadowSets, ShadowLayout, true);
+  Layout(OverlaySets, OverlayLayout, false);
+  Layout(CompositeSets, CompositeLayout, false);
+  Layout(SkySets, SkyLayout, false);
   refresh();
 }
 
@@ -82,8 +97,9 @@ VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
     Input.vertexBindingDescriptionCount = 1;
     Input.pVertexBindingDescriptions = &Binding;
     Input.vertexAttributeDescriptionCount = 3;
-    Input.pVertexAttributeDescriptions =
-        Kind == 0 ? WorldAttributes.data() : QuadAttributes.data();
+    Input.pVertexAttributeDescriptions = (Kind == 0 || Kind == 3)
+                                             ? WorldAttributes.data()
+                                             : QuadAttributes.data();
   }
   VkPipelineInputAssemblyStateCreateInfo Assembly{
       VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -102,7 +118,7 @@ VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
   Samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
   VkPipelineDepthStencilStateCreateInfo Depth{
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-  Depth.depthTestEnable = Depth.depthWriteEnable = Kind == 0;
+  Depth.depthTestEnable = Depth.depthWriteEnable = (Kind == 0 || Kind == 3);
   Depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
   std::array<VkPipelineColorBlendAttachmentState, 3> Attachments{};
   for (auto &Attachment : Attachments)
@@ -121,7 +137,7 @@ VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
   }
   VkPipelineColorBlendStateCreateInfo Blend{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-  Blend.attachmentCount = Kind == 0 ? 3u : 1u;
+  Blend.attachmentCount = Kind == 0 ? 3u : (Kind == 3 ? 0u : 1u);
   Blend.pAttachments = Attachments.data();
   const VkDynamicState States[]{VK_DYNAMIC_STATE_VIEWPORT,
                                 VK_DYNAMIC_STATE_SCISSOR};
@@ -163,10 +179,14 @@ void Pipelines::refresh() {
   clear();
   Surface = pipeline(Builtin[0]->Module, Builtin[1]->Module, SurfaceLayout,
                      GPU.CelPass, 0);
+  Shadow = pipeline(Builtin[6]->Module, Builtin[7]->Module, ShadowLayout,
+                    GPU.ShadowPass, 3);
   Composite = pipeline(Builtin[2]->Module, Builtin[3]->Module, CompositeLayout,
                        GPU.OutputPass, 1);
   Quad = pipeline(Builtin[4]->Module, Builtin[5]->Module, OverlayLayout,
                   GPU.OutputPass, 2);
+  Sky = pipeline(Builtin[8]->Module, Builtin[9]->Module, SkyLayout,
+                 GPU.OutputPass, 1);
   Generation = GPU.Generation;
 }
 
@@ -194,15 +214,41 @@ VkPipeline Pipelines::program(const ShaderProgram &Program) {
   return Value;
 }
 
-void Pipelines::release(assets::ScopeID Scope) {
-  for (auto PipelineEntry = Custom.begin(); PipelineEntry != Custom.end();) {
-    if (PipelineEntry->first[0][1] == Scope.Value ||
-        PipelineEntry->first[1][1] == Scope.Value) {
-      vkDestroyPipeline(GPU.Device, PipelineEntry->second, nullptr);
-      PipelineEntry = Custom.erase(PipelineEntry);
-    } else {
-      ++PipelineEntry;
-    }
+VkPipeline Pipelines::skyProgram(const ShaderProgram &Program) {
+  auto &Vertex = Assets.shader(Program.Vertex);
+  auto &Fragment = Assets.shader(Program.Fragment);
+  const ProgramKey Key{AssetAccess::identity(Program.Vertex),
+                       AssetAccess::identity(Program.Fragment)};
+  if (const auto Found = CustomSky.find(Key); Found != CustomSky.end())
+    return Found->second;
+  const auto VertexShader = take(Assets.Assets.shader(Program.Vertex));
+  const auto FragmentShader = take(Assets.Assets.shader(Program.Fragment));
+  require(
+      validateInterface(*VertexShader, *FragmentShader, defaultSkyInterface()));
+  auto *const Value =
+      pipeline(Vertex.Module, Fragment.Module, SkyLayout, GPU.OutputPass, 1);
+  try {
+    CustomSky.emplace(Key, Value);
+  } catch (...) {
+    vkDestroyPipeline(GPU.Device, Value, nullptr);
+    throw;
   }
+  return Value;
+}
+
+void Pipelines::release(assets::ScopeID Scope) {
+  auto Prune = [&](std::map<ProgramKey, VkPipeline> &Cache) {
+    for (auto PipelineEntry = Cache.begin(); PipelineEntry != Cache.end();) {
+      if (PipelineEntry->first[0][1] == Scope.Value ||
+          PipelineEntry->first[1][1] == Scope.Value) {
+        vkDestroyPipeline(GPU.Device, PipelineEntry->second, nullptr);
+        PipelineEntry = Cache.erase(PipelineEntry);
+      } else {
+        ++PipelineEntry;
+      }
+    }
+  };
+  Prune(Custom);
+  Prune(CustomSky);
 }
 } // namespace tengine::renderer::detail

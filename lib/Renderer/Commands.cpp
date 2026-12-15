@@ -88,7 +88,8 @@ Error validate(const CelStyle &Style) {
         return false;
     return true;
   };
-  if (!Color(Style.LightColor) || !Color(Style.Outline.Color))
+  if (!Color(Style.LightColor) || !Color(Style.AmbientColor) ||
+      !Color(Style.Outline.Color))
     return makeError("tengine: cel colors must be within [0,1]");
   for (const auto &Band : Style.Bands)
     if (!Color(Band))
@@ -97,11 +98,52 @@ Error validate(const CelStyle &Style) {
       !std::isfinite(Style.Thresholds[1]) || Style.Thresholds[0] < 0 ||
       Style.Thresholds[0] >= Style.Thresholds[1] || Style.Thresholds[1] > 1)
     return makeError("tengine: cel thresholds must be ordered within [0,1]");
+  if (!std::isfinite(Style.ShadowVisibility) || Style.ShadowVisibility < 0 ||
+      Style.ShadowVisibility > 1)
+    return makeError("tengine: cel shadow visibility must be within [0,1]");
+  if (!std::isfinite(Style.ShadowDistance) || Style.ShadowDistance <= 0)
+    return makeError("tengine: cel shadow distance must be positive");
   const auto &O = Style.Outline;
   if (O.WidthPixels > 8 || !std::isfinite(O.SharpAngleDegrees) ||
       O.SharpAngleDegrees <= 0 || O.SharpAngleDegrees > 180 ||
       !std::isfinite(O.DepthSensitivity) || O.DepthSensitivity <= 0)
     return makeError("tengine: invalid cel outline parameters");
+  return Error::success();
+}
+
+Error validate(const PointLight &Light) {
+  if (!math::isFinite(Light.Position))
+    return makeError("tengine: point light position must be finite");
+  if (!std::isfinite(Light.Radius) || Light.Radius <= 0)
+    return makeError("tengine: point light radius must be positive");
+  for (float Value : Light.Color)
+    if (!std::isfinite(Value) || Value < 0 || Value > 1)
+      return makeError("tengine: point light color must be within [0,1]");
+  if (!std::isfinite(Light.Intensity) || Light.Intensity < 0)
+    return makeError("tengine: point light intensity must be non-negative");
+  return Error::success();
+}
+
+Error validate(const SkyStyle &Style) {
+  if (Style.Mode != SkyMode::None && Style.Mode != SkyMode::Gradient &&
+      Style.Mode != SkyMode::Texture2D)
+    return makeError("tengine: unsupported sky mode");
+  if (Style.Projection != SkyProjection::Equirectangular &&
+      Style.Projection != SkyProjection::Screen)
+    return makeError("tengine: unsupported sky projection");
+  auto Color = [](const auto &Values) {
+    for (float Value : Values)
+      if (!std::isfinite(Value) || Value < 0 || Value > 1)
+        return false;
+    return true;
+  };
+  if (!Color(Style.TopColor) || !Color(Style.HorizonColor) ||
+      !Color(Style.BottomColor))
+    return makeError("tengine: sky colors must be within [0,1]");
+  if (Style.ProgramOverride &&
+      (!Style.ProgramOverride->Vertex || !Style.ProgramOverride->Fragment))
+    return makeError("tengine: custom sky program requires vertex and fragment "
+                     "shaders");
   return Error::success();
 }
 } // namespace tengine::renderer

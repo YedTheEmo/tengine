@@ -135,6 +135,18 @@ Error Renderer::present(const Frame &Frame) {
     // Build draw records from prepared resources before recording GPU commands.
     const auto Globals = detail::globals(Frame, GPU.Extent);
     const auto World = detail::world(Frame, *State->Resources);
+    const auto Lights = detail::pointLights(Frame);
+    const bool DrawSky =
+        Frame.Sky.Mode != SkyMode::None || Frame.Sky.ProgramOverride;
+    VkPipeline SkyPipeline = VK_NULL_HANDLE;
+    detail::Texture *SkyTexture = nullptr;
+    if (DrawSky) {
+      SkyPipeline =
+          Frame.Sky.ProgramOverride
+              ? State->Programs->skyProgram(*Frame.Sky.ProgramOverride)
+              : State->Programs->Sky;
+      SkyTexture = &State->Resources->texture(Frame.Sky.Texture);
+    }
     std::vector<detail::QuadVertexData> Vertices;
     const auto Overlays =
         detail::overlay(Frame, *State->Resources, *State->Programs, Vertices);
@@ -158,9 +170,16 @@ Error Renderer::present(const Frame &Frame) {
     if (RecordBytes > Properties.limits.maxStorageBufferRange)
       return makeError(
           "tengine: frame world records exceed device storage-buffer range");
+    const auto LightBytes =
+        std::max<size_t>(Lights.size(), 1) * sizeof(detail::PointLightRecord);
+    if (LightBytes > Properties.limits.maxStorageBufferRange)
+      return makeError(
+          "tengine: frame point lights exceed device storage-buffer range");
     GPU.ensureBuffer(Slot.GlobalBuffer, sizeof(Globals),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     GPU.ensureBuffer(Slot.Records, RecordBytes,
+                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    GPU.ensureBuffer(Slot.PointLightBuffer, LightBytes,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     GPU.ensureBuffer(Slot.EnvironmentBuffer, sizeof(Environment),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -168,6 +187,8 @@ Error Renderer::present(const Frame &Frame) {
                      Vertices.size() * sizeof(detail::QuadVertexData),
                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     Slot.GlobalBuffer->write(&Globals, sizeof(Globals));
+    Slot.PointLightBuffer->write(
+        Lights.data(), Lights.size() * sizeof(detail::PointLightRecord));
     Slot.EnvironmentBuffer->write(&Environment, sizeof(Environment));
     Slot.QuadVertices->write(Vertices.data(),
                              Vertices.size() * sizeof(detail::QuadVertexData));
@@ -191,7 +212,8 @@ Error Renderer::present(const Frame &Frame) {
       detail::check(vkBeginCommandBuffer(Slot.Command, &Begin),
                     "vkBeginCommandBuffer");
 
-      // Render world attachments first; the output pass composites them.
+      // Render shadow map and world attachments first; the output pass composites them.
+      detail::recordShadow(GPU, *State->Programs, Slot, World);
       detail::recordWorld(GPU, *State->Programs, Slot, World);
       VkClearValue Clear{};
       std::copy(Frame.ClearColor.begin(), Frame.ClearColor.end(),
@@ -212,6 +234,15 @@ Error Renderer::present(const Frame &Frame) {
       const VkRect2D Scissor{{0, 0}, GPU.Extent};
       vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
       vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
+      if (DrawSky) {
+        vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          SkyPipeline);
+        const VkDescriptorSet SkySets[]{Slot.SkySet, SkyTexture->Set};
+        vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                State->Programs->SkyLayout, 0, 2, SkySets, 0,
+                                nullptr);
+        vkCmdDraw(Slot.Command, 3, 1, 0, 0);
+      }
       vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                         State->Programs->Composite);
       const VkDescriptorSet Sets[]{Slot.SceneSet, Slot.CompositeSet};

@@ -43,37 +43,43 @@ static bool usesFirstComponent(const SpvReflectInterfaceVariable &Variable) {
          Variable.component == std::numeric_limits<uint32_t>::max();
 }
 
-static Error resources(const SpvReflectShaderModule &Module) {
-  if (Module.push_constant_block_count || Module.spec_constant_count)
+static Error checkEnvironmentBlock(const SpvReflectBlockVariable &Block) {
+  constexpr std::array<uint32_t, 5> Offsets{0, 8, 12, 16, 24};
+  constexpr std::array<uint32_t, 5> Sizes{8, 4, 4, 8, 8};
+  if (Block.member_count != 5 || Block.size > 32 || Block.padded_size != 32)
     return makeError(
-        "tengine: quad shaders cannot declare push or specialization constants");
+        "tengine: environment block requires its fixed 32-byte layout");
+  for (size_t J = 0; J < Offsets.size(); ++J) {
+    const auto &M = Block.members[J];
+    const auto Type = M.type_description ? M.type_description->type_flags : 0;
+    if (M.offset != Offsets[J] || M.size != Sizes[J] || M.member_count ||
+        M.array.dims_count || M.numeric.scalar.width != 32 ||
+        (J == 2 ? !(Type & SPV_REFLECT_TYPE_FLAG_INT) ||
+                      M.numeric.scalar.signedness
+                : !(Type & SPV_REFLECT_TYPE_FLAG_FLOAT)) ||
+        M.numeric.vector.component_count != (J == 0 || J >= 3 ? 2u : 0u))
+      return makeError("tengine: incompatible environment block member");
+  }
+  return Error::success();
+}
+
+static Error resources(const SpvReflectShaderModule &Module, bool Sky) {
+  if (Module.push_constant_block_count || Module.spec_constant_count)
+    return makeError("tengine: custom shaders cannot declare push or "
+                     "specialization constants");
   for (uint32_t I = 0; I < Module.descriptor_binding_count; ++I) {
     const auto &Descriptor = Module.descriptor_bindings[I];
     if (Descriptor.count != 1 || Descriptor.array.dims_count)
-      return makeError("tengine: quad descriptors cannot be arrays");
-    if (Descriptor.set == 0 && Descriptor.binding == 0 &&
+      return makeError("tengine: custom shader descriptors cannot be arrays");
+    if (Sky && Descriptor.set == 0 && Descriptor.binding == 0 &&
+        Descriptor.descriptor_type ==
+            SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+      continue;
+    if (Descriptor.set == 0 && Descriptor.binding == (Sky ? 1u : 0u) &&
         Descriptor.descriptor_type ==
             SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-      const auto &Block = Descriptor.block;
-
-      // Match reflected uniforms to the CPU environment layout.
-      constexpr std::array<uint32_t, 5> Offsets{0, 8, 12, 16, 24};
-      constexpr std::array<uint32_t, 5> Sizes{8, 4, 4, 8, 8};
-      if (Block.member_count != 5 || Block.size > 32 || Block.padded_size != 32)
-        return makeError(
-            "tengine: quad environment requires its fixed 32-byte layout");
-      for (size_t J = 0; J < Offsets.size(); ++J) {
-        const auto &M = Block.members[J];
-        const auto Type =
-            M.type_description ? M.type_description->type_flags : 0;
-        if (M.offset != Offsets[J] || M.size != Sizes[J] || M.member_count ||
-            M.array.dims_count || M.numeric.scalar.width != 32 ||
-            (J == 2 ? !(Type & SPV_REFLECT_TYPE_FLAG_INT) ||
-                          M.numeric.scalar.signedness
-                    : !(Type & SPV_REFLECT_TYPE_FLAG_FLOAT)) ||
-            M.numeric.vector.component_count != (J == 0 || J >= 3 ? 2u : 0u))
-          return makeError("tengine: incompatible quad environment member");
-      }
+      if (auto Failure = checkEnvironmentBlock(Descriptor.block))
+        return Failure;
       continue;
     }
     if (Descriptor.set == 1 && Descriptor.binding == 0 &&
@@ -85,7 +91,8 @@ static Error resources(const SpvReflectShaderModule &Module) {
     if (Descriptor.set == 1 && Descriptor.binding == 1 &&
         Descriptor.descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER)
       continue;
-    return makeError("tengine: quad shader declares an unsupported descriptor");
+    return makeError(
+        "tengine: custom shader declares an unsupported descriptor");
   }
   return Error::success();
 }
@@ -94,29 +101,38 @@ ProgramInterface defaultQuadInterface() {
   return {32, {{0, 0, 8}, {1, 8, 8}, {2, 16, 16}}, {0, 0, 32}};
 }
 
+ProgramInterface defaultSkyInterface() { return {0, {}, {0, 1, 32}}; }
+
 Error validateInterface(const assets::ShaderData &Vertex,
                         const assets::ShaderData &Fragment,
                         const ProgramInterface &Interface) {
-  const auto Default = defaultQuadInterface();
-  if (Interface.VertexStrideBytes != 32 || Interface.Environment.Set != 0 ||
-      Interface.Environment.Binding != 0 ||
-      Interface.Environment.SizeBytes != 32 || Interface.Attributes.size() != 3)
-    return makeError(
-        "tengine: quad interface must match defaultQuadInterface()");
-  std::map<uint32_t, VertexAttribute> Attributes;
-  for (const auto &A : Interface.Attributes)
-    if (!Attributes.emplace(A.Location, A).second)
-      return makeError("tengine: duplicate quad vertex attribute");
-  for (const auto &A : Default.Attributes) {
-    const auto Found = Attributes.find(A.Location);
-    if (Found == Attributes.end() ||
-        Found->second.OffsetBytes != A.OffsetBytes ||
-        Found->second.SizeBytes != A.SizeBytes)
-      return makeError("tengine: incompatible quad vertex attribute");
+  const bool Sky =
+      Interface.VertexStrideBytes == 0 && Interface.Attributes.empty() &&
+      Interface.Environment.Set == 0 && Interface.Environment.Binding == 1 &&
+      Interface.Environment.SizeBytes == 32;
+  if (!Sky) {
+    const auto Default = defaultQuadInterface();
+    if (Interface.VertexStrideBytes != 32 || Interface.Environment.Set != 0 ||
+        Interface.Environment.Binding != 0 ||
+        Interface.Environment.SizeBytes != 32 ||
+        Interface.Attributes.size() != 3)
+      return makeError(
+          "tengine: quad interface must match defaultQuadInterface()");
+    std::map<uint32_t, VertexAttribute> Attributes;
+    for (const auto &A : Interface.Attributes)
+      if (!Attributes.emplace(A.Location, A).second)
+        return makeError("tengine: duplicate quad vertex attribute");
+    for (const auto &A : Default.Attributes) {
+      const auto Found = Attributes.find(A.Location);
+      if (Found == Attributes.end() ||
+          Found->second.OffsetBytes != A.OffsetBytes ||
+          Found->second.SizeBytes != A.SizeBytes)
+        return makeError("tengine: incompatible quad vertex attribute");
+    }
   }
   if (Vertex.Stage != assets::ShaderStage::Vertex ||
       Fragment.Stage != assets::ShaderStage::Fragment)
-    return makeError("tengine: quad program stages are reversed or invalid");
+    return makeError("tengine: custom program stages are reversed or invalid");
 
   Reflection VertexReflection;
   Reflection FragmentReflection;
@@ -124,20 +140,21 @@ Error validateInterface(const assets::ShaderData &Vertex,
     return Failure;
   if (auto Failure = FragmentReflection.create(Fragment))
     return Failure;
-  if (auto Failure = resources(VertexReflection.Module))
+  if (auto Failure = resources(VertexReflection.Module, Sky))
     return Failure;
-  if (auto Failure = resources(FragmentReflection.Module))
+  if (auto Failure = resources(FragmentReflection.Module, Sky))
     return Failure;
   constexpr std::array<SpvReflectFormat, 3> Formats{
       SPV_REFLECT_FORMAT_R32G32_SFLOAT, SPV_REFLECT_FORMAT_R32G32_SFLOAT,
       SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT};
   for (uint32_t I = 0; I < VertexReflection.Module.input_variable_count; ++I) {
     const auto &Input = *VertexReflection.Module.input_variables[I];
-    if (!builtin(Input) &&
-        (Input.location >= Formats.size() ||
-         Input.format != Formats[Input.location] || Input.array.dims_count ||
-         Input.member_count || !usesFirstComponent(Input)))
-      return makeError("tengine: incompatible quad shader vertex input");
+    if (builtin(Input))
+      continue;
+    if (Sky || Input.location >= Formats.size() ||
+        Input.format != Formats[Input.location] || Input.array.dims_count ||
+        Input.member_count || !usesFirstComponent(Input))
+      return makeError("tengine: incompatible custom shader vertex input");
   }
 
   std::map<uint32_t, const SpvReflectInterfaceVariable *> Outputs;

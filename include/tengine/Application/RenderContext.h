@@ -16,6 +16,7 @@
 #include "tengine/Platform/Input/Actions.h"
 #include "tengine/Presentation/Widgets/Widgets.h"
 #include "tengine/Renderer/Render2D/Draw2D.h"
+#include "tengine/Renderer/Render3D/CelStyle.h"
 #include "tengine/Renderer/Render3D/Draw3D.h"
 #include "tengine/Scene/Loading.h"
 #include "tengine/Story/StoryRuntime.h"
@@ -51,6 +52,13 @@ public:
   renderer::Draw2D &screen();
   renderer::Draw3D *extraWorldDrawing();
   Error setShaderCustom(std::array<float, 2> Values);
+  const renderer::CelStyle &celStyle() const;
+  Error setCelStyle(const renderer::CelStyle &Style);
+  Error addPointLight(const renderer::PointLight &Light);
+  const renderer::Color &clearColor() const;
+  Error setClearColor(const renderer::Color &Color);
+  const renderer::SkyStyle &sky() const;
+  Error setSky(const renderer::SkyStyle &Sky);
   AudioPlayback &audio();
   Requests &requests();
 

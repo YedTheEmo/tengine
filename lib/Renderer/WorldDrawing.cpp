@@ -175,8 +175,77 @@ std::vector<WorldItem> world(const Frame &Frame, Resources &Resources) {
   return Result;
 }
 
+static math::Matrix4 lightViewProjection(const Frame &Frame,
+                                         math::Vector3 LightDirection) {
+  const float Half = Frame.Cel.ShadowDistance;
+  const math::Vector3 Hint = std::abs(LightDirection.Y) > .99f
+                                 ? math::Vector3{0, 0, 1}
+                                 : math::Vector3{0, 1, 0};
+  const auto Forward = LightDirection * -1.0f;
+  const auto Right = take(math::normalized(math::cross(Forward, Hint)));
+  const auto Up = math::cross(Right, Forward);
+  const float Texel = (2.0f * Half) / static_cast<float>(ShadowMapResolution);
+  const float SnapX =
+      std::floor(math::dot(Frame.CameraPosition, Right) / Texel) * Texel;
+  const float SnapY =
+      std::floor(math::dot(Frame.CameraPosition, Up) / Texel) * Texel;
+  const float SnapZ = math::dot(Frame.CameraPosition, Forward);
+  const math::Vector3 Center = Right * SnapX + Up * SnapY + Forward * SnapZ;
+  const math::Vector3 Eye = Center + LightDirection * Half;
+  math::Matrix4 View;
+  View.Elements = {Right.X,
+                   Up.X,
+                   -Forward.X,
+                   0,
+                   Right.Y,
+                   Up.Y,
+                   -Forward.Y,
+                   0,
+                   Right.Z,
+                   Up.Z,
+                   -Forward.Z,
+                   0,
+                   -math::dot(Right, Eye),
+                   -math::dot(Up, Eye),
+                   math::dot(Forward, Eye),
+                   1};
+  const float Near = 0.0f;
+  const float Far = 2.0f * Half;
+  math::Matrix4 Projection;
+  Projection.Elements = {1.0f / Half,
+                         0,
+                         0,
+                         0,
+                         0,
+                         -1.0f / Half,
+                         0,
+                         0,
+                         0,
+                         0,
+                         1.0f / (Near - Far),
+                         0,
+                         0,
+                         0,
+                         Near / (Near - Far),
+                         1};
+  return Projection * View;
+}
+
+std::vector<PointLightRecord> pointLights(const Frame &Frame) {
+  std::vector<PointLightRecord> Result;
+  Result.reserve(Frame.PointLights.size());
+  for (const auto &Light : Frame.PointLights) {
+    require(validate(Light));
+    Result.push_back(
+        {{Light.Position.X, Light.Position.Y, Light.Position.Z, Light.Radius},
+         {Light.Color[0], Light.Color[1], Light.Color[2], Light.Intensity}});
+  }
+  return Result;
+}
+
 Globals globals(const Frame &Frame, VkExtent2D Extent) {
   require(validate(Frame.Cel));
+  require(validate(Frame.Sky));
   if (!math::isFinite(Frame.ViewProjection) || !math::isFinite(Frame.View) ||
       !math::isFinite(Frame.CameraPosition))
     throw Failure{makeError("tengine: frame has non-finite camera data")};
@@ -184,12 +253,17 @@ Globals globals(const Frame &Frame, VkExtent2D Extent) {
   Globals Value;
   Value.ViewProjection = Frame.ViewProjection;
   Value.InverseViewProjection = take(math::inverse(Frame.ViewProjection));
+  const auto Direction = take(math::normalized(Frame.Cel.DirectionToLight));
+  Value.LightViewProjection = lightViewProjection(Frame, Direction);
   Value.Camera = {Frame.CameraPosition.X, Frame.CameraPosition.Y,
                   Frame.CameraPosition.Z, 1};
-  const auto Direction = take(math::normalized(Frame.Cel.DirectionToLight));
   Value.LightDirection = {Direction.X, Direction.Y, Direction.Z, 0};
   for (unsigned I = 0; I < 3; ++I) {
     Value.LightColor[I] = Frame.Cel.LightColor[I];
+    Value.AmbientColor[I] = Frame.Cel.AmbientColor[I];
+    Value.SkyTop[I] = Frame.Sky.TopColor[I];
+    Value.SkyHorizon[I] = Frame.Sky.HorizonColor[I];
+    Value.SkyBottom[I] = Frame.Sky.BottomColor[I];
     for (unsigned J = 0; J < 3; ++J)
       Value.Bands[I][J] = Frame.Cel.Bands[I][J];
   }
@@ -198,8 +272,58 @@ Globals globals(const Frame &Frame, VkExtent2D Extent) {
                                std::numbers::pi_v<float> / 180),
                       Frame.Cel.Outline.DepthSensitivity};
   Value.OutlineColor = Frame.Cel.Outline.Color;
+  Value.Shadow = {Frame.Cel.ShadowVisibility, 0,
+                  static_cast<float>(ShadowMapResolution),
+                  static_cast<float>(Frame.PointLights.size())};
   Value.Info = {Extent.width, Extent.height, Frame.Cel.Outline.WidthPixels, 0};
+  Value.SkyInfo = {static_cast<uint32_t>(Frame.Sky.Mode),
+                   static_cast<uint32_t>(Frame.Sky.Projection), 0, 0};
   return Value;
+}
+
+void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
+                  std::span<const WorldItem> Items) {
+  VkClearValue Clear{};
+  Clear.depthStencil = {1, 0};
+  VkRenderPassBeginInfo Begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  Begin.renderPass = GPU.ShadowPass;
+  Begin.framebuffer = Slot.ShadowFramebuffer;
+  Begin.renderArea.extent = {ShadowMapResolution, ShadowMapResolution};
+  Begin.clearValueCount = 1;
+  Begin.pClearValues = &Clear;
+  vkCmdBeginRenderPass(Slot.Command, &Begin, VK_SUBPASS_CONTENTS_INLINE);
+  const VkViewport Viewport{0,
+                            0,
+                            static_cast<float>(ShadowMapResolution),
+                            static_cast<float>(ShadowMapResolution),
+                            0,
+                            1};
+  const VkRect2D Scissor{{0, 0}, {ShadowMapResolution, ShadowMapResolution}};
+  vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
+  vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
+  vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    Programs.Shadow);
+  vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          Programs.ShadowLayout, 0, 1, &Slot.SceneSet, 0,
+                          nullptr);
+  for (uint32_t I = 0; I < Items.size(); ++I) {
+    const auto &Item = Items[I];
+    if (Item.Data.Flags[3] != 0)
+      continue;
+    const VkDeviceSize Offset = 0;
+    vkCmdBindVertexBuffers(Slot.Command, 0, 1, &Item.Geometry->Vertices->Handle,
+                           &Offset);
+    vkCmdPushConstants(Slot.Command, Programs.ShadowLayout,
+                       VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &I);
+    if (Item.Geometry->IndexCount) {
+      vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
+                           VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
+    } else {
+      vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+    }
+  }
+  vkCmdEndRenderPass(Slot.Command);
 }
 
 void recordWorld(Backend &GPU, Pipelines &Programs, Slot &Slot,

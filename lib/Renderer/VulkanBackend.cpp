@@ -35,8 +35,13 @@ Backend::~Backend() {
     for (auto &Slot : Slots) {
       Slot.GlobalBuffer.reset();
       Slot.Records.reset();
+      Slot.PointLightBuffer.reset();
       Slot.EnvironmentBuffer.reset();
       Slot.QuadVertices.reset();
+      if (Slot.ShadowFramebuffer)
+        vkDestroyFramebuffer(Device, Slot.ShadowFramebuffer, nullptr);
+      Slot.ShadowFramebuffer = VK_NULL_HANDLE;
+      Slot.ShadowImage.reset();
       if (Slot.Descriptors)
         vkDestroyDescriptorPool(Device, Slot.Descriptors, nullptr);
       if (Slot.Fence)
@@ -46,12 +51,17 @@ Backend::~Backend() {
       if (Slot.Pool)
         vkDestroyCommandPool(Device, Slot.Pool, nullptr);
     }
-    for (auto *Layout :
-         {SceneLayout, QuadLayout, TextureLayout, CompositeLayout})
+    if (ShadowSampler)
+      vkDestroySampler(Device, ShadowSampler, nullptr);
+    ShadowSampler = VK_NULL_HANDLE;
+    for (auto *Layout : {SceneLayout, QuadLayout, TextureLayout,
+                         CompositeLayout, SkySetLayout})
       if (Layout)
         vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
     if (OutputPass)
       vkDestroyRenderPass(Device, OutputPass, nullptr);
+    if (ShadowPass)
+      vkDestroyRenderPass(Device, ShadowPass, nullptr);
     if (CelPass)
       vkDestroyRenderPass(Device, CelPass, nullptr);
     if (UploadPool)
@@ -280,9 +290,15 @@ void Backend::createLayouts() {
   };
   const VkShaderStageFlags Stages =
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-  const std::array<VkDescriptorSetLayoutBinding, 2> Scene{
+  const std::array<VkDescriptorSetLayoutBinding, 5> Scene{
       {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, Stages, nullptr},
-       {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, Stages, nullptr}}};
+       {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, Stages, nullptr},
+       {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr},
+       {3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr},
+       {4, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr}}};
   Create(Scene, SceneLayout);
   Create(std::span(Scene).first(1), QuadLayout);
   const std::array<VkDescriptorSetLayoutBinding, 2> Texture{
@@ -294,6 +310,10 @@ void Backend::createLayouts() {
     Composite[I] = {I, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
                     VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   Create(Composite, CompositeLayout);
+  const std::array<VkDescriptorSetLayoutBinding, 2> Sky{
+      {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, Stages, nullptr},
+       {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, Stages, nullptr}}};
+  Create(Sky, SkySetLayout);
 }
 
 void Backend::createSlots() {
@@ -316,30 +336,49 @@ void Backend::createSlots() {
     VkSemaphoreCreateInfo Semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     check(vkCreateSemaphore(Device, &Semaphore, nullptr, &Slot.Acquired),
           "vkCreateSemaphore");
-    const VkDescriptorPoolSize Sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
-                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
-                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4}};
+    const VkDescriptorPoolSize Sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
+                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5},
+                                       {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
     VkDescriptorPoolCreateInfo Descriptors{
         VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    Descriptors.maxSets = 3;
-    Descriptors.poolSizeCount = 3;
+    Descriptors.maxSets = 4;
+    Descriptors.poolSizeCount = 4;
     Descriptors.pPoolSizes = Sizes;
     check(vkCreateDescriptorPool(Device, &Descriptors, nullptr,
                                  &Slot.Descriptors),
           "vkCreateDescriptorPool");
     const VkDescriptorSetLayout Layouts[]{SceneLayout, QuadLayout,
-                                          CompositeLayout};
-    VkDescriptorSet Sets[3]{};
+                                          CompositeLayout, SkySetLayout};
+    VkDescriptorSet Sets[4]{};
     VkDescriptorSetAllocateInfo Allocate{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     Allocate.descriptorPool = Slot.Descriptors;
-    Allocate.descriptorSetCount = 3;
+    Allocate.descriptorSetCount = 4;
     Allocate.pSetLayouts = Layouts;
     check(vkAllocateDescriptorSets(Device, &Allocate, Sets),
           "vkAllocateDescriptorSets");
     Slot.SceneSet = Sets[0];
     Slot.QuadSet = Sets[1];
     Slot.CompositeSet = Sets[2];
+    Slot.SkySet = Sets[3];
+    Slot.ShadowImage =
+        image(ShadowMapResolution, ShadowMapResolution, DepthFormat,
+              VK_IMAGE_USAGE_SAMPLED_BIT |
+                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+              VK_IMAGE_ASPECT_DEPTH_BIT);
+  }
+  if (!ShadowSampler) {
+    VkSamplerCreateInfo Sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    Sampler.magFilter = VK_FILTER_NEAREST;
+    Sampler.minFilter = VK_FILTER_NEAREST;
+    Sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    Sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    Sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    Sampler.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    Sampler.maxLod = 1;
+    check(vkCreateSampler(Device, &Sampler, nullptr, &ShadowSampler),
+          "vkCreateSampler(shadow)");
   }
 }
 
@@ -404,6 +443,60 @@ void Backend::createPasses() {
     Info.pDependencies = Dependencies.data();
     check(vkCreateRenderPass(Device, &Info, nullptr, &CelPass),
           "vkCreateRenderPass(cel)");
+  }
+  if (!ShadowPass) {
+    VkAttachmentDescription Depth{};
+    Depth.format = DepthFormat;
+    Depth.samples = VK_SAMPLE_COUNT_1_BIT;
+    Depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    Depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    Depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    Depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    Depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    Depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    const VkAttachmentReference Reference{
+        0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription Subpass{};
+    Subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    Subpass.pDepthStencilAttachment = &Reference;
+    std::array<VkSubpassDependency, 2> Dependencies{};
+    Dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    Dependencies[0].dstSubpass = 0;
+    Dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    Dependencies[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    Dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    Dependencies[0].dstAccessMask =
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    Dependencies[1].srcSubpass = 0;
+    Dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    Dependencies[1].srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                                   VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    Dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    Dependencies[1].srcAccessMask =
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    Dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    VkRenderPassCreateInfo Info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    Info.attachmentCount = 1;
+    Info.pAttachments = &Depth;
+    Info.subpassCount = 1;
+    Info.pSubpasses = &Subpass;
+    Info.dependencyCount = 2;
+    Info.pDependencies = Dependencies.data();
+    check(vkCreateRenderPass(Device, &Info, nullptr, &ShadowPass),
+          "vkCreateRenderPass(shadow)");
+    for (auto &Slot : Slots) {
+      VkFramebufferCreateInfo Framebuffer{
+          VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+      Framebuffer.renderPass = ShadowPass;
+      Framebuffer.attachmentCount = 1;
+      Framebuffer.pAttachments = &Slot.ShadowImage->View;
+      Framebuffer.width = ShadowMapResolution;
+      Framebuffer.height = ShadowMapResolution;
+      Framebuffer.layers = 1;
+      check(vkCreateFramebuffer(Device, &Framebuffer, nullptr,
+                                &Slot.ShadowFramebuffer),
+            "vkCreateFramebuffer(shadow)");
+    }
   }
   VkAttachmentDescription Color{};
   Color.format = Format;
@@ -655,31 +748,59 @@ void Backend::updateSlot(Slot &Slot) {
   const VkDescriptorBufferInfo Buffers[]{
       {Slot.GlobalBuffer->Handle, 0, sizeof(Globals)},
       {Slot.Records->Handle, 0, Slot.Records->Size},
+      {Slot.PointLightBuffer->Handle, 0, Slot.PointLightBuffer->Size},
       {Slot.EnvironmentBuffer->Handle, 0, sizeof(Environment)}};
-  std::array<VkWriteDescriptorSet, 7> Writes{};
-  for (unsigned I = 0; I < 3; ++I) {
+  std::array<VkWriteDescriptorSet, 12> Writes{};
+  for (unsigned I = 0; I < 4; ++I) {
     auto &DescriptorWrite = Writes[I];
     DescriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    DescriptorWrite.dstSet = I < 2 ? Slot.SceneSet : Slot.QuadSet;
-    DescriptorWrite.dstBinding = I == 1 ? 1u : 0u;
+    DescriptorWrite.dstSet = I < 3 ? Slot.SceneSet : Slot.QuadSet;
+    DescriptorWrite.dstBinding = I == 3 ? 0u : I;
     DescriptorWrite.descriptorCount = 1;
-    DescriptorWrite.descriptorType = I == 1 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                                            : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    DescriptorWrite.descriptorType = (I == 1 || I == 2)
+                                         ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                         : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     DescriptorWrite.pBufferInfo = &Buffers[I];
   }
+  const VkDescriptorImageInfo ShadowInfo{
+      VK_NULL_HANDLE, Slot.ShadowImage->View,
+      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+  Writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  Writes[4].dstSet = Slot.SceneSet;
+  Writes[4].dstBinding = 3;
+  Writes[4].descriptorCount = 1;
+  Writes[4].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  Writes[4].pImageInfo = &ShadowInfo;
+  const VkDescriptorImageInfo SamplerInfo{ShadowSampler, VK_NULL_HANDLE,
+                                          VK_IMAGE_LAYOUT_UNDEFINED};
+  Writes[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  Writes[5].dstSet = Slot.SceneSet;
+  Writes[5].dstBinding = 4;
+  Writes[5].descriptorCount = 1;
+  Writes[5].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+  Writes[5].pImageInfo = &SamplerInfo;
   std::array<VkDescriptorImageInfo, 4> Images{};
   for (unsigned I = 0; I < 4; ++I) {
     Images[I].imageView = Slot.Attachments[I]->View;
     Images[I].imageLayout =
         I == 3 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    auto &DescriptorWrite = Writes[I + 3];
+    auto &DescriptorWrite = Writes[I + 6];
     DescriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     DescriptorWrite.dstSet = Slot.CompositeSet;
     DescriptorWrite.dstBinding = I;
     DescriptorWrite.descriptorCount = 1;
     DescriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     DescriptorWrite.pImageInfo = &Images[I];
+  }
+  for (unsigned I = 0; I < 2; ++I) {
+    auto &DescriptorWrite = Writes[I + 10];
+    DescriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    DescriptorWrite.dstSet = Slot.SkySet;
+    DescriptorWrite.dstBinding = I;
+    DescriptorWrite.descriptorCount = 1;
+    DescriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    DescriptorWrite.pBufferInfo = I == 0 ? &Buffers[0] : &Buffers[3];
   }
   vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
                          Writes.data(), 0, nullptr);

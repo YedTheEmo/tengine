@@ -19,6 +19,8 @@ struct Frame {
   math::Vector3 CameraPosition;
   Environment ShaderEnvironment;
   CelStyle Cel;
+  SkyStyle Sky;
+  std::vector<PointLight> PointLights;
   Draw3D World;
   Draw2D Screen;
 };
