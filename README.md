@@ -22,18 +22,12 @@ Virtual functions are provided to be overwritten in the game code to dictate gam
 
 ![Game Code](resources/media/game-code.png)
 
-## Credit
-Albeit indirectly, the following resources and projects served as great learning materials (either through code review or reading) that I just have to include them here:
-1. [Game Engine Architecture](https://www.gameenginebook.com)
-2. [Real Time Rendering](https://www.realtimerendering.com)
-3. [Game Engine Black Book Doom](https://fabiensanglard.net/gebbdoom/)
-4. [Essential Mathematics for Game Programmers](https://www.essentialmath.com/book.htm)
-5. [OpenRCT2 (Source Code)](https://github.com/openrct2/openrct2)
-6. [DOOM (Source Code)](https://github.com/id-software/doom)
+## Build Instructions
+Run the following in a terminal (whilst in project root):
 
-Besides those, the coding style is drawn heavily from LLVM conventions with minor deviations.
+`cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`
 
-[FTXUI](https://github.com/ArthurSonzogni/FTXUI) was used for the tooling's terminal interface.
+`cmake --build build --target tengine --parallel`
 
 ## Architecture
 There is one canonical tool to invoke the engine's development-related commands which is the `tengine` executable. Underneath the hood, we provide a public interface through the header files found in include/. TEngine produces static libraries which will be linked directly with the game executable. The game code must override certain virtual functions provided in the header files.
@@ -47,6 +41,19 @@ Some architectural decisions worth mentioning:
 6. Separation of engine mechanisms from game-specific logic (policies).
 
 For more elaboration, refer to my TEngine articles in the following link: <[yedtheemo.github.io](https://yedtheemo.github.io/)>.
+
+## Credit
+Albeit indirectly, the following resources and projects served as great learning materials (either through code review or reading) that I just have to include them here:
+1. [Game Engine Architecture](https://www.gameenginebook.com)
+2. [Real Time Rendering](https://www.realtimerendering.com)
+3. [Game Engine Black Book Doom](https://fabiensanglard.net/gebbdoom/)
+4. [Essential Mathematics for Game Programmers](https://www.essentialmath.com/book.htm)
+5. [OpenRCT2 (Source Code)](https://github.com/openrct2/openrct2)
+6. [DOOM (Source Code)](https://github.com/id-software/doom)
+
+Besides those, the coding style is drawn heavily from LLVM conventions with minor deviations.
+
+[FTXUI](https://github.com/ArthurSonzogni/FTXUI) was used for the tooling's terminal interface.
 
 ```
 ⠀⠀⠀⠀⠀⣀⣠⣤⣤⣤⣤⣄⣀⠀⠀⠀⠀⠀
