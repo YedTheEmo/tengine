@@ -1,27 +1,22 @@
-[project]
-name = "boilerplate"
-assets = "assets"
-sources = ["src/main.cpp", "src/BoilerplateGame.cpp"]
-
 [content]
-game_id = "tengine.boilerplate"
-version = "1"
-default_story = "main"
+default_story = 'main'
+game_id = 'boilerplate'
+version = '1'
+
+[project]
+assets = 'assets'
+name = 'boilerplate'
+sources = [ 'src/main.cpp' ]
 
 [[maps]]
-scene_id = "entrance"
-source = "assets/maps/entrance.toml"
-resource = "maps/entrance.thex"
-
-[[maps]]
-scene_id = "chamber"
-source = "assets/maps/chamber.toml"
-resource = "maps/chamber.thex"
+resource = 'maps/entrance.thex'
+scene_id = 'entrance'
+source = 'assets/maps/entrance.toml'
 
 [[stories]]
-id = "main"
-source_directory = "assets/story"
-start_node = "arrival"
-program = "story/main.tstory"
-scene_ids = ["entrance", "chamber"]
-action_ids = ["play_interaction"]
+action_ids = []
+id = 'main'
+program = 'story/main.tstory'
+scene_ids = [ 'entrance' ]
+source_directory = 'assets/story/main'
+start_node = 'start'

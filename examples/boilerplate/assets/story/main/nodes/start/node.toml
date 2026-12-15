@@ -1,0 +1,6 @@
+id = 'start'
+name = 'Start'
+scene = 'entrance'
+
+[[instructions]]
+op = 'complete'
