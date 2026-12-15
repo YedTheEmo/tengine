@@ -11,6 +11,17 @@ A CLI-centric, non-general purpose Game Engine. It is specialized for games of r
 
 The main features I would put onto the foreground is the fact that there's a TUI editor for both hexmaps, as well as another TUI editor for writing branching stories. These are accessed through the tengine executable illustrated as follows: `./tengine map edit` and './tengine story edit'.
 
+### Map Editor
+![Map Editor](resources/media/map-editor.gif)
+
+### Story Editor
+![Story Editor](resources/media/story-editor.gif)
+
+### Game Code
+Virtual functions are provided to be overwritten in the game code to dictate game policy.
+
+![Game Code](resources/media/game-code.png)
+
 ## Credit
 Albeit indirectly, the following resources and projects served as great learning materials (either through code review or reading) that I just have to include them here:
 1. [Game Engine Architecture](https://www.gameenginebook.com)
