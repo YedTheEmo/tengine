@@ -1,0 +1,16 @@
+source = "https://github.com/KhronosGroup/SPIRV-Reflect"
+revision = "vulkan-sdk-1.4.341.0"
+license = "LICENSE"
+selection = ["spirv_reflect.c", "spirv_reflect.h", "include/spirv/unified1/spirv.h", "include/spirv/LICENSE", "LICENSE"]
+verified = true
+
+[sha256]
+"spirv_reflect.c" = "1e6c732a61859175c280131b3a9aa9e322123f2bfb3e1d9f268c758532b68f25"
+"spirv_reflect.h" = "3b15f03e650c0a134fbfa6c65a7694f59ff936cb175426e2d9e7160f9b388eb4"
+"include/spirv/unified1/spirv.h" = "626b6fef292feb4bf5793247eb543f31bcefd86b95f39d860e4cdae3a92bbef4"
+"include/spirv/LICENSE" = "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613"
+"LICENSE" = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+
+[origins."include/spirv/LICENSE"]
+source = "https://github.com/KhronosGroup/SPIRV-Headers"
+revision = "vulkan-sdk-1.4.341.0"

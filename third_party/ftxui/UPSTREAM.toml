@@ -1,0 +1,7 @@
+source = "https://github.com/ArthurSonzogni/FTXUI"
+archive = "https://codeload.github.com/ArthurSonzogni/FTXUI/tar.gz/refs/tags/v7.0.3"
+revision = "v7.0.3"
+archive_sha256 = "e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88"
+license = "LICENSE"
+selection = ["CMakeLists.txt", "cmake/", "include/", "src/", "doc/CMakeLists.txt", "examples/CMakeLists.txt", "ftxui.pc.in", "iwyu.imp", "LICENSE", "README.md"]
+verified = true

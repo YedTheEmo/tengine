@@ -1,0 +1,71 @@
+id = "chamber"
+default_camera = "start"
+
+[layout]
+radius = 3.0
+
+[defaults]
+wall_height = 3.0
+wall_thickness = 0.25
+
+[[materials]]
+id = "floor"
+tint = [0.1, 0.15, 0.17, 1]
+
+[[materials]]
+id = "wall"
+tint = [0.18, 0.29, 0.32, 1]
+
+[[cells]]
+q = 0
+r = 0
+
+[[cells]]
+q = 1
+r = 0
+
+[[cells]]
+q = 0
+r = 1
+
+[[cells]]
+q = -1
+r = 1
+
+[[cells]]
+q = -1
+r = 0
+
+[[cells]]
+q = 0
+r = -1
+
+[[cells]]
+q = 1
+r = -1
+
+[[models]]
+id = "marker"
+model = "models/placeholder.gltf"
+cell = [1, 0]
+scale = [1.0, 1.0, 1.0]
+
+[models.collision]
+mode = "model_mesh"
+
+[[markers]]
+id = "speaker"
+cell = [0, 0]
+offset = [0.0, 0.0, -1.5]
+
+[[cameras]]
+id = "start"
+cell = [0, 0]
+offset = [0.0, 1.6, 2.0]
+rotation_degrees = [0.0, 0.0, 0.0]
+
+[cameras.projection]
+kind = "perspective"
+fov_degrees = 70.0
+near_clip = 0.1
+far_clip = 100.0

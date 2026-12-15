@@ -1,0 +1,21 @@
+id = "accept"
+name = "Accept"
+chapter = "chapter-01"
+scene = "chamber"
+
+[[instructions]]
+op = "set"
+key = "accepted"
+value = true
+
+[[instructions]]
+op = "emit"
+action_id = "play_interaction"
+
+[[instructions]]
+op = "say"
+speaker = "Keeper"
+text = "Then enter. The chamber is open to you."
+
+[[instructions]]
+op = "complete"

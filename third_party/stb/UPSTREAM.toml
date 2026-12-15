@@ -1,0 +1,14 @@
+source = "https://github.com/nothings/stb"
+revision = "9f755b604db3492df2cbeb39bf84b81e3e3932e3"
+license = "LICENSE"
+selection = ["stb_image.h", "stb_truetype.h", "LICENSE"]
+verified = true
+notes = "stb_image.h uses the separately recorded revision; its bytes are unchanged."
+
+[sha256]
+"stb_image.h" = "594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3"
+"stb_truetype.h" = "428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f"
+"LICENSE" = "eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7"
+
+[origins."stb_image.h"]
+revision = "f0569113c93ad095470c54bf34a17b36646bbbb5"

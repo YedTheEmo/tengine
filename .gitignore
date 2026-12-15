@@ -1,0 +1,61 @@
+# Build trees and packaged game output (including example builds).
+build/
+build-*/
+cmake-build-*/
+dist/
+output/
+output_*/
+output-*/
+
+# CMake, CTest, and Ninja generated files, including in-source builds.
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CTestTestfile.cmake
+DartConfiguration.tcl
+Testing/
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+
+# Compiled objects, libraries, executables, and debugging data.
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.so
+*.so.*
+*.dylib
+*.exe
+*.exp
+*.ilk
+*.pdb
+*.idb
+*.ipch
+*.pch
+*.dSYM/
+
+# Compiled shaders; keep the original .slang shader sources.
+*.spv
+
+# Local tooling caches, Python bytecode, and virtual environments.
+.scratch/
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Per-user IDE state and operating-system metadata.
+.vs/
+*.suo
+*.user
+*.sln.docstates
+.DS_Store
+Thumbs.db
+Desktop.ini

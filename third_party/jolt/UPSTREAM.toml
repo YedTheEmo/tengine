@@ -1,0 +1,7 @@
+source = "https://github.com/jrouwe/JoltPhysics"
+archive = "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz"
+revision = "v5.7.0"
+archive_sha256 = "9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc"
+license = "LICENSE"
+selection = ["Jolt/", "Build/CMakeLists.txt", "Build/Config.cmake.in", "Build/README.md", "LICENSE", "README.md"]
+verified = true

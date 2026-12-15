@@ -1,0 +1,208 @@
+#include "RendererInternal.h"
+
+#include <cstddef>
+
+namespace tengine::renderer::detail {
+Pipelines::~Pipelines() {
+  clear();
+  for (auto *Layout : {SurfaceLayout, OverlayLayout, CompositeLayout})
+    if (Layout)
+      vkDestroyPipelineLayout(GPU.Device, Layout, nullptr);
+}
+
+void Pipelines::clear() {
+  for (auto &[Key, Pipeline] : Custom)
+    vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  Custom.clear();
+  for (auto *Pipeline : {Surface, Composite, Quad})
+    if (Pipeline)
+      vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  Quad = VK_NULL_HANDLE;
+  Composite = VK_NULL_HANDLE;
+  Surface = VK_NULL_HANDLE;
+}
+
+void Pipelines::initialize() {
+  const std::array<std::span<const uint32_t>, 6> Words{
+      surfaceVertex(),     surfaceFragment(), compositeVertex(),
+      compositeFragment(), quadVertex(),      quadFragment()};
+  for (size_t I = 0; I < Words.size(); ++I) {
+    assets::ShaderData Data{I % 2 == 0 ? assets::ShaderStage::Vertex
+                                       : assets::ShaderStage::Fragment,
+                            {Words[I].begin(), Words[I].end()}};
+    require(assets::validate(Data));
+    Builtin[I] = GPU.shader(Words[I]);
+  }
+  require(validateInterface(
+      {assets::ShaderStage::Vertex, {Words[4].begin(), Words[4].end()}},
+      {assets::ShaderStage::Fragment, {Words[5].begin(), Words[5].end()}},
+      defaultQuadInterface()));
+  auto Layout = [&](VkDescriptorSetLayout First, VkDescriptorSetLayout Second,
+                    VkPipelineLayout &Out, bool Push) {
+    const VkDescriptorSetLayout Sets[]{First, Second};
+    const VkPushConstantRange Range{VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
+    VkPipelineLayoutCreateInfo Info{
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    Info.setLayoutCount = 2;
+    Info.pSetLayouts = Sets;
+    Info.pushConstantRangeCount = Push ? 1u : 0u;
+    Info.pPushConstantRanges = Push ? &Range : nullptr;
+    check(vkCreatePipelineLayout(GPU.Device, &Info, nullptr, &Out),
+          "vkCreatePipelineLayout");
+  };
+  Layout(GPU.SceneLayout, GPU.TextureLayout, SurfaceLayout, true);
+  Layout(GPU.QuadLayout, GPU.TextureLayout, OverlayLayout, false);
+  Layout(GPU.SceneLayout, GPU.CompositeLayout, CompositeLayout, false);
+  refresh();
+}
+
+VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
+                               VkPipelineLayout Layout, VkRenderPass Pass,
+                               unsigned Kind) {
+  std::array<VkPipelineShaderStageCreateInfo, 2> Stages{};
+  for (unsigned I = 0; I < 2; ++I) {
+    Stages[I].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    Stages[I].stage =
+        I == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+    Stages[I].module = I == 0 ? Vertex : Fragment;
+    Stages[I].pName = "main";
+  }
+  VkVertexInputBindingDescription Binding{0, 32, VK_VERTEX_INPUT_RATE_VERTEX};
+  const std::array<VkVertexInputAttributeDescription, 3> WorldAttributes{
+      {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::Vertex, Position)},
+       {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::Vertex, UV)},
+       {2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::Vertex, Normal)}}};
+  const std::array<VkVertexInputAttributeDescription, 3> QuadAttributes{
+      {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+       {1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
+       {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}}};
+  VkPipelineVertexInputStateCreateInfo Input{
+      VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  if (Kind != 1) {
+    Input.vertexBindingDescriptionCount = 1;
+    Input.pVertexBindingDescriptions = &Binding;
+    Input.vertexAttributeDescriptionCount = 3;
+    Input.pVertexAttributeDescriptions =
+        Kind == 0 ? WorldAttributes.data() : QuadAttributes.data();
+  }
+  VkPipelineInputAssemblyStateCreateInfo Assembly{
+      VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  Assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo Viewport{
+      VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  Viewport.viewportCount = Viewport.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo Raster{
+      VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  Raster.polygonMode = VK_POLYGON_MODE_FILL;
+  Raster.cullMode = VK_CULL_MODE_NONE;
+  Raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  Raster.lineWidth = 1;
+  VkPipelineMultisampleStateCreateInfo Samples{
+      VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  Samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineDepthStencilStateCreateInfo Depth{
+      VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  Depth.depthTestEnable = Depth.depthWriteEnable = Kind == 0;
+  Depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  std::array<VkPipelineColorBlendAttachmentState, 3> Attachments{};
+  for (auto &Attachment : Attachments)
+    Attachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  if (Kind == 2) {
+    auto &A = Attachments[0];
+    A.blendEnable = VK_TRUE;
+    A.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    A.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    A.colorBlendOp = VK_BLEND_OP_ADD;
+    A.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    A.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    A.alphaBlendOp = VK_BLEND_OP_ADD;
+  }
+  VkPipelineColorBlendStateCreateInfo Blend{
+      VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  Blend.attachmentCount = Kind == 0 ? 3u : 1u;
+  Blend.pAttachments = Attachments.data();
+  const VkDynamicState States[]{VK_DYNAMIC_STATE_VIEWPORT,
+                                VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo Dynamic{
+      VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  Dynamic.dynamicStateCount = 2;
+  Dynamic.pDynamicStates = States;
+  VkGraphicsPipelineCreateInfo Info{
+      VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  Info.stageCount = 2;
+  Info.pStages = Stages.data();
+  Info.pVertexInputState = &Input;
+  Info.pInputAssemblyState = &Assembly;
+  Info.pViewportState = &Viewport;
+  Info.pRasterizationState = &Raster;
+  Info.pMultisampleState = &Samples;
+  Info.pDepthStencilState = &Depth;
+  Info.pColorBlendState = &Blend;
+  Info.pDynamicState = &Dynamic;
+  Info.layout = Layout;
+  Info.renderPass = Pass;
+  VkPipeline Out = VK_NULL_HANDLE;
+  const auto Result = vkCreateGraphicsPipelines(GPU.Device, VK_NULL_HANDLE, 1,
+                                                &Info, nullptr, &Out);
+  if (Result != VK_SUCCESS) {
+    if (Out)
+      vkDestroyPipeline(GPU.Device, Out, nullptr);
+    check(Result, "vkCreateGraphicsPipelines");
+  }
+  return Out;
+}
+
+void Pipelines::refresh() {
+  if (!GPU.OutputPass || Generation == GPU.Generation)
+    return;
+
+  // Rebuild pipelines when the swapchain render pass changes.
+  GPU.idle();
+  clear();
+  Surface = pipeline(Builtin[0]->Module, Builtin[1]->Module, SurfaceLayout,
+                     GPU.CelPass, 0);
+  Composite = pipeline(Builtin[2]->Module, Builtin[3]->Module, CompositeLayout,
+                       GPU.OutputPass, 1);
+  Quad = pipeline(Builtin[4]->Module, Builtin[5]->Module, OverlayLayout,
+                  GPU.OutputPass, 2);
+  Generation = GPU.Generation;
+}
+
+VkPipeline Pipelines::program(const ShaderProgram &Program) {
+  auto &Vertex = Assets.shader(Program.Vertex);
+  auto &Fragment = Assets.shader(Program.Fragment);
+
+  // Cache custom pipelines by both shader identities.
+  const ProgramKey Key{AssetAccess::identity(Program.Vertex),
+                       AssetAccess::identity(Program.Fragment)};
+  if (const auto Found = Custom.find(Key); Found != Custom.end())
+    return Found->second;
+  const auto VertexShader = take(Assets.Assets.shader(Program.Vertex));
+  const auto FragmentShader = take(Assets.Assets.shader(Program.Fragment));
+  require(validateInterface(*VertexShader, *FragmentShader,
+                            defaultQuadInterface()));
+  auto *const Value = pipeline(Vertex.Module, Fragment.Module, OverlayLayout,
+                               GPU.OutputPass, 2);
+  try {
+    Custom.emplace(Key, Value);
+  } catch (...) {
+    vkDestroyPipeline(GPU.Device, Value, nullptr);
+    throw;
+  }
+  return Value;
+}
+
+void Pipelines::release(assets::ScopeID Scope) {
+  for (auto PipelineEntry = Custom.begin(); PipelineEntry != Custom.end();) {
+    if (PipelineEntry->first[0][1] == Scope.Value ||
+        PipelineEntry->first[1][1] == Scope.Value) {
+      vkDestroyPipeline(GPU.Device, PipelineEntry->second, nullptr);
+      PipelineEntry = Custom.erase(PipelineEntry);
+    } else {
+      ++PipelineEntry;
+    }
+  }
+}
+} // namespace tengine::renderer::detail

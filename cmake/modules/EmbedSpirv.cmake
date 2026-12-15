@@ -1,0 +1,11 @@
+file(READ "${INPUT}" _hex HEX)
+string(LENGTH "${_hex}" _length)
+math(EXPR _remainder "${_length} % 8")
+if(NOT _remainder EQUAL 0)
+  message(FATAL_ERROR "SPIR-V input must contain complete 32-bit words")
+endif()
+string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\4\\3\\2\\1u," _words "${_hex}")
+string(REGEX REPLACE "([^,]+,[^,]+,[^,]+,[^,]+,)" "\\1\n" _words "${_words}")
+string(REGEX REPLACE "(^|\n)([^\n]+)" "\\1  \\2" _words "${_words}")
+file(WRITE "${OUTPUT}"
+  "#include \"RendererInternal.h\"\n\n#include <cstdint>\n#include <span>\n\nnamespace tengine::renderer::detail {\nstatic constexpr uint32_t ${DATA_SYMBOL}[] = {\n${_words}\n};\n\nstd::span<const uint32_t> ${SYMBOL}() { return ${DATA_SYMBOL}; }\n} // namespace tengine::renderer::detail\n")

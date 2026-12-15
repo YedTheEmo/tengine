@@ -1,0 +1,21 @@
+id = "refuse"
+name = "Refuse"
+chapter = "chapter-01"
+scene = "entrance"
+
+[[instructions]]
+op = "set"
+key = "accepted"
+value = false
+
+[[instructions]]
+op = "emit"
+action_id = "play_interaction"
+
+[[instructions]]
+op = "say"
+speaker = "Keeper"
+text = "Then stay. The entrance is yours to explore."
+
+[[instructions]]
+op = "complete"

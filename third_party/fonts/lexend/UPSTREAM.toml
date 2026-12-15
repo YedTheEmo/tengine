@@ -1,0 +1,11 @@
+source = "https://github.com/googlefonts/lexend"
+revision = "7894f02b2e7eabc48595f1d4eff3b17b48c6e651"
+license = "OFL.txt"
+selection = ["Lexend-Regular.ttf", "Lexend-SemiBold.ttf", "OFL.txt"]
+verified = true
+upstream_directory = "fonts/lexend/ttf"
+
+[sha256]
+"Lexend-Regular.ttf" = "e2082c28389e9871d5d77ae9163d5c0c1c259fe39bdac91f73d56a600b61f60f"
+"Lexend-SemiBold.ttf" = "204875848cc7981290a75f8be0e64b335b6d8f6ec6cc3ea05d907a37adab8b7b"
+"OFL.txt" = "5da8505887d0fa7fe963445fd58852707fda34adfeb65af25c99d152bab285bd"

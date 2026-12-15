@@ -1,0 +1,250 @@
+#include "RendererInternal.h"
+
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <type_traits>
+
+namespace tengine::renderer::detail {
+
+static math::Vector3 column(const math::Matrix4 &M, unsigned I) {
+  return {M.Elements[I * 4], M.Elements[I * 4 + 1], M.Elements[I * 4 + 2]};
+}
+
+static math::Matrix4 spritePlacement(const SpriteDraw &Draw,
+                                     const Frame &Frame) {
+  const auto &Options = Draw.Options;
+  auto Placement = Draw.Placement;
+  normalMatrix(Placement);
+  if (Options.Orientation != scene::SpriteOrientation::Fixed) {
+    math::Vector3 Right;
+    math::Vector3 Up;
+    math::Vector3 Normal;
+    if (Options.Orientation == scene::SpriteOrientation::Full) {
+      const auto Camera = take(math::inverse(Frame.View));
+      Right = take(math::normalized(column(Camera, 0)));
+      Up = take(math::normalized(column(Camera, 1)));
+      Normal = take(math::normalized(math::cross(Right, Up)));
+      Up = take(math::normalized(math::cross(Normal, Right)));
+    } else {
+      const math::Vector3 Position{Placement.Elements[12],
+                                   Placement.Elements[13],
+                                   Placement.Elements[14]};
+      auto Direction = Frame.CameraPosition - Position;
+      Direction.Y = 0;
+      if (math::dot(Direction, Direction) < 1e-12f) {
+        const auto Camera = take(math::inverse(Frame.View));
+        Direction = column(Camera, 2);
+        Direction.Y = 0;
+        if (math::dot(Direction, Direction) < 1e-12f)
+          Direction = {0, 0, 1};
+      }
+      Normal = take(math::normalized(Direction));
+      Up = {0, 1, 0};
+      Right = take(math::normalized(math::cross(Up, Normal)));
+    }
+    math::Matrix4 Facing;
+    const math::Vector3 Basis[]{Right, Up, Normal};
+    for (unsigned I = 0; I < 3; ++I) {
+      Facing.Elements[I * 4] = Basis[I].X;
+      Facing.Elements[I * 4 + 1] = Basis[I].Y;
+      Facing.Elements[I * 4 + 2] = Basis[I].Z;
+    }
+
+    // Replace authored facing while retaining the rest of the placement.
+    const auto Authored =
+        take(math::Transform{{}, Draw.FacingRotation, {1, 1, 1}}.matrix());
+    auto Local = Draw.Placement;
+    Local.Elements[12] = Local.Elements[13] = Local.Elements[14] = 0;
+    Placement = Facing * take(math::inverse(Authored)) * Local;
+    for (unsigned I = 12; I < 15; ++I)
+      Placement.Elements[I] = Draw.Placement.Elements[I];
+  }
+  return Placement *
+         take(math::Transform{{-Options.Pivot[0] * Options.Size[0],
+                               -Options.Pivot[1] * Options.Size[1], 0},
+                              {},
+                              {Options.Size[0], Options.Size[1], 1}}
+                  .matrix());
+}
+
+static WorldItem sprite(const SpriteDraw &Draw, const Frame &Frame,
+                        Resources &Resources, uint32_t Group) {
+  require(scene::validate(Draw.Options));
+  const auto Facing = take(math::normalized(Draw.FacingRotation));
+  const auto Data = take(Resources.Assets.sprite(Draw.Sprite));
+  if (Draw.Frame >= Data->Frames.size() ||
+      Data->Frames[Draw.Frame].Views.empty())
+    throw Failure{makeError("tengine: sprite draw references a missing frame")};
+  const auto &Views = Data->Frames[Draw.Frame].Views;
+  const math::Vector3 Position{Draw.Placement.Elements[12],
+                               Draw.Placement.Elements[13],
+                               Draw.Placement.Elements[14]};
+  const auto Direction =
+      take(math::rotate({-Facing.X, -Facing.Y, -Facing.Z, Facing.W},
+                        Frame.CameraPosition - Position));
+
+  // Choose the nearest directional view in the authored facing space.
+  double Angle = std::atan2(double(Direction.X), double(Direction.Z));
+  if (Angle < 0)
+    Angle += 2 * std::numbers::pi;
+  const auto Index = static_cast<size_t>(std::floor(
+                         Angle * Views.size() / (2 * std::numbers::pi) + .5)) %
+                     Views.size();
+  const auto &View = Views[Index];
+  const auto Texture = take(Resources.Assets.texture(View.Texture));
+  const auto Image = take(Resources.Assets.image(Texture->Image));
+  const auto &Region = View.Region;
+  if (!Region.Width || !Region.Height || Region.X > Image->Width ||
+      Region.Y > Image->Height || Region.Width > Image->Width - Region.X ||
+      Region.Height > Image->Height - Region.Y)
+    throw Failure{makeError("tengine: sprite draw region exceeds its image")};
+  Record Record;
+  Record.Model = spritePlacement(Draw, Frame);
+  Record.NormalMatrix = normalMatrix(Record.Model);
+  Record.Tint = Draw.Options.Tint;
+  const auto Width = static_cast<float>(Image->Width);
+  const auto Height = static_cast<float>(Image->Height);
+  Record.UVRect = {Region.X / Width, Region.Y / Height, Region.Width / Width,
+                   Region.Height / Height};
+  if (View.FlipHorizontal) {
+    Record.UVRect[0] += Record.UVRect[2];
+    Record.UVRect[2] = -Record.UVRect[2];
+  }
+  const auto Normal = take(math::normalized(
+      take(math::rotate(Facing, Draw.Options.LightingNormal))));
+  Record.LightingNormal = {Normal.X, Normal.Y, Normal.Z,
+                           Draw.Options.AlphaCutoff};
+  Record.Flags = {
+      Group,
+      Draw.Options.Shading == scene::SpriteShading::AuthoredColor ? 1u : 0u,
+      Draw.Options.Outlined ? 1u : 0u, 1};
+  return {Resources.SpriteQuad.get(), &Resources.texture(View.Texture), Record};
+}
+
+std::vector<WorldItem> world(const Frame &Frame, Resources &Resources) {
+  std::vector<WorldItem> Result;
+  uint64_t NextGroup = 1;
+  auto Add = [&](assets::MeshHandle Mesh, const math::Matrix4 &Placement,
+                 const assets::Material &Material, uint32_t Group) {
+    if (!finite(Material.Tint))
+      throw Failure{makeError("tengine: non-finite world material tint")};
+    Record Record;
+    Record.Model = Placement;
+    Record.NormalMatrix = normalMatrix(Placement);
+    Record.Tint = Material.Tint;
+    Record.Flags = {Group, Material.Unlit ? 1u : 0u,
+                    Material.Outlined ? 1u : 0u, 0};
+    Result.push_back(
+        {&Resources.mesh(Mesh), &Resources.texture(Material.Texture), Record});
+  };
+  for (const auto &Command : Frame.World.commands()) {
+    if (NextGroup > std::numeric_limits<uint32_t>::max())
+      throw Failure{makeError("tengine: frame exceeds outline group capacity")};
+    const auto Group = static_cast<uint32_t>(NextGroup++);
+    std::visit(
+        [&](const auto &Draw) {
+          using T = std::decay_t<decltype(Draw)>;
+          if constexpr (std::is_same_v<T, MeshDraw>) {
+            Add(Draw.Mesh, Draw.Placement, Draw.Material, Group);
+          } else if constexpr (std::is_same_v<T, ModelDraw>) {
+            if (!finite(Draw.Tint))
+              throw Failure{makeError("tengine: non-finite model tint")};
+            normalMatrix(Draw.Placement);
+            const auto Model = take(Resources.Assets.model(Draw.Model));
+            for (const auto &Part : Model->Parts) {
+              auto Material = Part.Surface;
+              for (unsigned I = 0; I < 4; ++I)
+                Material.Tint[I] *= Draw.Tint[I];
+              Material.Outlined = Material.Outlined && Draw.Outlined;
+              if (Draw.TextureOverride)
+                Material.Texture = *Draw.TextureOverride;
+              if (Draw.Unlit)
+                Material.Unlit = *Draw.Unlit;
+              Add(Part.Mesh, Draw.Placement * Part.Placement, Material, Group);
+            }
+          } else {
+            Result.push_back(sprite(Draw, Frame, Resources, Group));
+          }
+        },
+        Command);
+  }
+  if (Result.size() > std::numeric_limits<uint32_t>::max())
+    throw Failure{
+        makeError("tengine: world draw count exceeds GPU indexing capacity")};
+  return Result;
+}
+
+Globals globals(const Frame &Frame, VkExtent2D Extent) {
+  require(validate(Frame.Cel));
+  if (!math::isFinite(Frame.ViewProjection) || !math::isFinite(Frame.View) ||
+      !math::isFinite(Frame.CameraPosition))
+    throw Failure{makeError("tengine: frame has non-finite camera data")};
+  normalMatrix(Frame.View);
+  Globals Value;
+  Value.ViewProjection = Frame.ViewProjection;
+  Value.InverseViewProjection = take(math::inverse(Frame.ViewProjection));
+  Value.Camera = {Frame.CameraPosition.X, Frame.CameraPosition.Y,
+                  Frame.CameraPosition.Z, 1};
+  const auto Direction = take(math::normalized(Frame.Cel.DirectionToLight));
+  Value.LightDirection = {Direction.X, Direction.Y, Direction.Z, 0};
+  for (unsigned I = 0; I < 3; ++I) {
+    Value.LightColor[I] = Frame.Cel.LightColor[I];
+    for (unsigned J = 0; J < 3; ++J)
+      Value.Bands[I][J] = Frame.Cel.Bands[I][J];
+  }
+  Value.Parameters = {Frame.Cel.Thresholds[0], Frame.Cel.Thresholds[1],
+                      std::cos(Frame.Cel.Outline.SharpAngleDegrees *
+                               std::numbers::pi_v<float> / 180),
+                      Frame.Cel.Outline.DepthSensitivity};
+  Value.OutlineColor = Frame.Cel.Outline.Color;
+  Value.Info = {Extent.width, Extent.height, Frame.Cel.Outline.WidthPixels, 0};
+  return Value;
+}
+
+void recordWorld(Backend &GPU, Pipelines &Programs, Slot &Slot,
+                 std::span<const WorldItem> Items) {
+  std::array<VkClearValue, 4> Clears{};
+  Clears[3].depthStencil = {1, 0};
+  VkRenderPassBeginInfo Begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  Begin.renderPass = GPU.CelPass;
+  Begin.framebuffer = Slot.CelFramebuffer;
+  Begin.renderArea.extent = GPU.Extent;
+  Begin.clearValueCount = 4;
+  Begin.pClearValues = Clears.data();
+  vkCmdBeginRenderPass(Slot.Command, &Begin, VK_SUBPASS_CONTENTS_INLINE);
+  VkViewport Viewport{0,
+                      0,
+                      static_cast<float>(GPU.Extent.width),
+                      static_cast<float>(GPU.Extent.height),
+                      0,
+                      1};
+  const VkRect2D Scissor{{0, 0}, GPU.Extent};
+  vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
+  vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
+  vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    Programs.Surface);
+  vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          Programs.SurfaceLayout, 0, 1, &Slot.SceneSet, 0,
+                          nullptr);
+  for (uint32_t I = 0; I < Items.size(); ++I) {
+    const auto &Item = Items[I];
+    const VkDeviceSize Offset = 0;
+    vkCmdBindVertexBuffers(Slot.Command, 0, 1, &Item.Geometry->Vertices->Handle,
+                           &Offset);
+    vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            Programs.SurfaceLayout, 1, 1, &Item.Surface->Set, 0,
+                            nullptr);
+    vkCmdPushConstants(Slot.Command, Programs.SurfaceLayout,
+                       VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &I);
+    if (Item.Geometry->IndexCount) {
+      vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
+                           VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
+    } else {
+      vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+    }
+  }
+  vkCmdEndRenderPass(Slot.Command);
+}
+} // namespace tengine::renderer::detail

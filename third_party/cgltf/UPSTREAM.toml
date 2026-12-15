@@ -1,0 +1,9 @@
+source = "https://github.com/jkuhlmann/cgltf"
+revision = "v1.14"
+license = "LICENSE"
+selection = ["cgltf.h", "LICENSE"]
+verified = true
+
+[sha256]
+"cgltf.h" = "19db3bdf85f6aa991a3b9d056641bcb39a2ef11cd5211e7a9f6b6c307d9ebc64"
+"LICENSE" = "f619925f80ef862497aaf8e8155ef218fa6a2190055129523ca3df9119a9ba95"

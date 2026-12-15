@@ -1,0 +1,27 @@
+name: C++ style
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  llvm-style:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM 19 and SDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 clang-format-19 clang-tidy-19 ninja-build libvulkan-dev
+      - name: Check formatting and header guards
+        run: python3 scripts/check-style.py --format-only
+      - name: Configure compilation database
+        run: |
+          cmake -S . -B build-style -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON
+      - name: Check LLVM conventions and naming
+        run: python3 scripts/check-style.py --build-dir build-style --jobs 2

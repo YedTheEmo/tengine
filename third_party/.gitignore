@@ -1,0 +1,4 @@
+!jolt/Build/
+!jolt/Build/**
+!sdl3/build-scripts/
+!sdl3/build-scripts/**

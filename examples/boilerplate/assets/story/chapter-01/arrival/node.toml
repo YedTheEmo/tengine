@@ -1,0 +1,32 @@
+id = "arrival"
+name = "At the entrance"
+chapter = "chapter-01"
+scene = "entrance"
+
+[[instructions]]
+op = "say"
+speaker = "Keeper"
+text = "There is a chamber beyond this entrance. Walk around, then press E when you are ready to answer."
+
+[[instructions]]
+op = "wait_event"
+event_id = "interact"
+
+[[instructions]]
+op = "emit"
+action_id = "play_interaction"
+
+[[instructions]]
+op = "choose"
+speaker = "Keeper"
+text = "Will you enter the chamber?"
+
+[[instructions.options]]
+id = "accept"
+text = "Yes. Show me the chamber."
+target_node = "accept"
+
+[[instructions.options]]
+id = "refuse"
+text = "No. I will stay here."
+target_node = "refuse"

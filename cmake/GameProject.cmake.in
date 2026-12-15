@@ -1,0 +1,49 @@
+cmake_minimum_required(VERSION 3.25)
+project(TEngineGame LANGUAGES CXX)
+
+find_package(TEngine CONFIG REQUIRED PATHS @SDK@ NO_DEFAULT_PATH)
+if(NOT "${CMAKE_CXX_COMPILER_ID}" STREQUAL "${TEngine_COMPILER_ID}"
+    OR NOT "${CMAKE_CXX_COMPILER_VERSION}" VERSION_EQUAL "${TEngine_COMPILER_VERSION}"
+    OR NOT "${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}" STREQUAL "${TEngine_FRONTEND}"
+    OR NOT "${CMAKE_SIZEOF_VOID_P}" EQUAL "${TEngine_POINTER_SIZE}")
+  message(FATAL_ERROR "Game compiler/architecture does not match engine")
+endif()
+if((@CONFIGURATION@ STREQUAL "Debug" AND NOT TEngine_CONFIGURATION STREQUAL "Debug")
+    OR (NOT @CONFIGURATION@ STREQUAL "Debug" AND TEngine_CONFIGURATION STREQUAL "Debug"))
+  message(FATAL_ERROR "Game and engine debug runtime configurations differ")
+endif()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "${TEngine_MSVC_RUNTIME}")
+add_executable(game
+@SOURCES@)
+target_compile_features(game PRIVATE cxx_std_20)
+set_target_properties(game PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(game PRIVATE tengine::Application)
+@INCLUDES@
+set_target_properties(game PROPERTIES
+  OUTPUT_NAME @OUTPUT_NAME@
+  RUNTIME_OUTPUT_DIRECTORY @OUTPUT_DIRECTORY@)
+foreach(_config Debug Release RelWithDebInfo MinSizeRel)
+  string(TOUPPER "${_config}" _upper)
+  set_target_properties(game PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY_${_upper} @OUTPUT_DIRECTORY@)
+endforeach()
+if(APPLE)
+  set_target_properties(game PROPERTIES
+    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path")
+elseif(UNIX)
+  set_target_properties(game PROPERTIES
+    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN")
+endif()
+
+file(WRITE @LICENSE_MANIFEST@ "")
+foreach(_license IN LISTS TEngine_LICENSE_FILES)
+  file(APPEND @LICENSE_MANIFEST@ "${_license}\n")
+endforeach()
+add_custom_command(TARGET game POST_BUILD
+  COMMAND "${CMAKE_COMMAND}"
+    "-DDLLS=${TEngine_RUNTIME_LIBRARIES};$<TARGET_RUNTIME_DLLS:game>"
+    "-DOUTPUT=$<TARGET_FILE_DIR:game>"
+    @RUNTIME_MANIFEST_ARGUMENT@
+    -P @COPY_RUNTIME_SCRIPT@
+  VERBATIM)

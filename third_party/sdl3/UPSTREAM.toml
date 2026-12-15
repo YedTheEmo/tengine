@@ -1,0 +1,8 @@
+source = "https://github.com/libsdl-org/SDL"
+archive = "https://www.libsdl.org/release/SDL3-3.4.12.tar.gz"
+revision = "release-3.4.12"
+archive_sha256 = "f07b958a9ac5020fb7a44cadb957f658b2149c3c8abb4f63145fac9303249db7"
+license = "LICENSE.txt"
+selection = ["CMakeLists.txt", "cmake/", "src/", "include/", "build-scripts/", "android-project/", "wayland-protocols/", "LICENSE.txt", "README.md", "REVISION.txt"]
+excluded = ["src/render/gpu/shaders/.gitignore", "src/render/gpu/shaders/.gitattributes", "src/hidapi/dist/"]
+verified = true
