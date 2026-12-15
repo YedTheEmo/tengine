@@ -399,6 +399,55 @@ Error RenderContext::setShaderCustom(std::array<float, 2> Values) {
   return Error::success();
 }
 
+const renderer::CelStyle &RenderContext::celStyle() const {
+  return Owner.Frame ? Owner.Frame->Cel : Owner.ActiveCelStyle;
+}
+
+Error RenderContext::setCelStyle(const renderer::CelStyle &Style) {
+  if (auto Failure = renderer::validate(Style))
+    return Failure;
+  Owner.ActiveCelStyle = Style;
+  if (Owner.Frame)
+    Owner.Frame->Cel = Style;
+  return Error::success();
+}
+
+Error RenderContext::addPointLight(const renderer::PointLight &Light) {
+  if (!Owner.Frame)
+    return makeError("tengine: point lights require a render callback");
+  if (auto Failure = renderer::validate(Light))
+    return Failure;
+  Owner.Frame->PointLights.push_back(Light);
+  return Error::success();
+}
+
+const renderer::Color &RenderContext::clearColor() const {
+  return Owner.Frame ? Owner.Frame->ClearColor : Owner.ActiveClearColor;
+}
+
+Error RenderContext::setClearColor(const renderer::Color &Color) {
+  for (float Value : Color)
+    if (!std::isfinite(Value) || Value < 0 || Value > 1)
+      return makeError("tengine: clear color components must be within [0,1]");
+  Owner.ActiveClearColor = Color;
+  if (Owner.Frame)
+    Owner.Frame->ClearColor = Color;
+  return Error::success();
+}
+
+const renderer::SkyStyle &RenderContext::sky() const {
+  return Owner.Frame ? Owner.Frame->Sky : Owner.ActiveSky;
+}
+
+Error RenderContext::setSky(const renderer::SkyStyle &Sky) {
+  if (auto Failure = renderer::validate(Sky))
+    return Failure;
+  Owner.ActiveSky = Sky;
+  if (Owner.Frame)
+    Owner.Frame->Sky = Sky;
+  return Error::success();
+}
+
 AudioPlayback &RenderContext::audio() { return Owner.AudioAPI; }
 
 Requests &RenderContext::requests() { return Owner.RequestAPI; }

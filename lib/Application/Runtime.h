@@ -181,6 +181,9 @@ public:
   platform::input::ActionView PresentationActions;
 
   presentation::widgets::Viewport Viewport;
+  renderer::CelStyle ActiveCelStyle;
+  renderer::Color ActiveClearColor{0, 0, 0, 1};
+  renderer::SkyStyle ActiveSky;
   renderer::Frame *Frame = nullptr;
   DisplayState Display = DisplayState::MainMenu;
   Error LastError;

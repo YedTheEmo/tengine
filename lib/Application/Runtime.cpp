@@ -63,7 +63,8 @@ using SceneAccess = scene::detail::SceneAccess;
 
 Runtime::Runtime(Game &Game, const Options &Options)
     : Client(Game), Config(Options), SimulationActions(SimulationMap.view()),
-      PresentationActions(PresentationMap.view()), RequestAPI(*this),
+      PresentationActions(PresentationMap.view()),
+      ActiveCelStyle(Options.Renderer.Cel), RequestAPI(*this),
       BindingAPI(*this), StoryAPI(*this), AudioAPI(*this), SetupAPI(*this),
       SimulationAPI(*this), RenderAPI(*this), PresentationAPI(*this),
       SceneAPI(*this) {}
@@ -931,6 +932,9 @@ Error Runtime::render(double Now) {
   if (displayRules(Display).DrawScene && Scenes->active())
     require(Renderer->drawScene(*Scenes->active(), Drawing,
                                 Scheduler->currentPass().Interpolation));
+  Drawing.Cel = ActiveCelStyle;
+  Drawing.ClearColor = ActiveClearColor;
+  Drawing.Sky = ActiveSky;
   Drawing.ShaderEnvironment.RealTime = static_cast<float>(
       std::min(Now, static_cast<double>(std::numeric_limits<float>::max())));
   Drawing.ShaderEnvironment.FrameIndex = FrameIndex;
