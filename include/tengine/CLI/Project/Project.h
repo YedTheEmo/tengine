@@ -16,11 +16,14 @@
 #include <vector>
 
 namespace tengine::cli {
+enum class ShaderKind { Quad, Sky };
+
 struct ShaderSource {
   std::filesystem::path Vertex;
   std::filesystem::path Fragment;
   assets::vfs::Path VertexOutput;
   assets::vfs::Path FragmentOutput;
+  ShaderKind Kind = ShaderKind::Quad;
 };
 
 struct StoryProject {

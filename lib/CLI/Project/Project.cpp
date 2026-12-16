@@ -157,8 +157,8 @@ Expected<Project> discoverProject(const fs::path &Directory) {
       Project.Shaders.push_back(std::move(ShaderDefinition));
     };
     Parser::records(Root, "shaders", [&](const toml::table &Table) {
-      Parser::keys(Table,
-                   {"vertex", "fragment", "vertex_output", "fragment_output"});
+      Parser::keys(Table, {"vertex", "fragment", "vertex_output",
+                           "fragment_output", "kind"});
       ShaderSource ShaderDefinition;
       ShaderDefinition.Vertex = detail::absolute(
           physical(Parser::text(Table, "vertex", {}, true)), Project.Directory);
@@ -170,6 +170,13 @@ Expected<Project> discoverProject(const fs::path &Directory) {
       if (Table.contains("fragment_output"))
         ShaderDefinition.FragmentOutput =
             Parser::path(Table, "fragment_output");
+      const auto Kind = Parser::text(Table, "kind", "quad");
+      if (Kind == "quad")
+        ShaderDefinition.Kind = ShaderKind::Quad;
+      else if (Kind == "sky")
+        ShaderDefinition.Kind = ShaderKind::Sky;
+      else
+        fail("unsupported shader kind: " + Kind);
       AddShader(std::move(ShaderDefinition));
     });
     if (!Root.contains("shaders") &&

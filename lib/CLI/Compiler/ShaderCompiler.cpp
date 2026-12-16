@@ -77,7 +77,9 @@ Expected<CompiledProgram> compileShader(const ShaderSource &Source,
       }
     } Cleanup{Scratch};
     CompiledProgram Program;
-    Program.Interface = renderer::defaultQuadInterface();
+    Program.Interface = Source.Kind == ShaderKind::Sky
+                            ? renderer::defaultSkyInterface()
+                            : renderer::defaultQuadInterface();
     auto Compile = [&](const fs::path &Input, const char *Stage,
                        const char *Output, assets::ShaderStage Kind) {
       auto SourcePath = detail::absolute(Input);
