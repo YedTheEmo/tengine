@@ -18,6 +18,7 @@ struct TextureOptions {
   TextureFilter Magnification = TextureFilter::Linear;
   TextureWrap U = TextureWrap::Repeat;
   TextureWrap V = TextureWrap::Repeat;
+  bool Mipmaps = true;
 };
 
 struct TextureData {

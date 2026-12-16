@@ -25,7 +25,7 @@ void Pipelines::clear() {
     vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   CustomPost.clear();
   for (auto *Pipeline :
-       {Surface, Shadow, Composite, Quad, QuadComposite, Sky, Post})
+       {Surface, SurfaceBlend, Shadow, Composite, Quad, QuadComposite, Sky, Post})
     if (Pipeline)
       vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   Post = VK_NULL_HANDLE;
@@ -34,6 +34,7 @@ void Pipelines::clear() {
   Quad = VK_NULL_HANDLE;
   Composite = VK_NULL_HANDLE;
   Shadow = VK_NULL_HANDLE;
+  SurfaceBlend = VK_NULL_HANDLE;
   Surface = VK_NULL_HANDLE;
 }
 
@@ -56,7 +57,8 @@ void Pipelines::initialize() {
       defaultQuadInterface()));
   auto Layout = [&](std::span<const VkDescriptorSetLayout> Sets,
                     VkPipelineLayout &Out, bool Push) {
-    const VkPushConstantRange Range{VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
+    const VkPushConstantRange Range{VK_SHADER_STAGE_VERTEX_BIT, 0,
+                                    sizeof(detail::DrawPushData)};
     VkPipelineLayoutCreateInfo Info{
         VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     Info.setLayoutCount = static_cast<uint32_t>(Sets.size());
@@ -127,14 +129,15 @@ VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
   Samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
   VkPipelineDepthStencilStateCreateInfo Depth{
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-  Depth.depthTestEnable = Depth.depthWriteEnable = (Kind == 0 || Kind == 3);
+  Depth.depthTestEnable = (Kind == 0 || Kind == 3 || Kind == 4);
+  Depth.depthWriteEnable = (Kind == 0 || Kind == 3);
   Depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
   std::array<VkPipelineColorBlendAttachmentState, 3> Attachments{};
   for (auto &Attachment : Attachments)
     Attachment.colorWriteMask =
         VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  if (Kind == 2) {
+  if (Kind == 2 || Kind == 4) {
     auto &A = Attachments[0];
     A.blendEnable = VK_TRUE;
     A.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -144,9 +147,13 @@ VkPipeline Pipelines::pipeline(VkShaderModule Vertex, VkShaderModule Fragment,
     A.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     A.alphaBlendOp = VK_BLEND_OP_ADD;
   }
+  if (Kind == 4) {
+    Attachments[1].colorWriteMask = 0;
+    Attachments[2].colorWriteMask = 0;
+  }
   VkPipelineColorBlendStateCreateInfo Blend{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-  Blend.attachmentCount = Kind == 0 ? 3u : (Kind == 3 ? 0u : 1u);
+  Blend.attachmentCount = (Kind == 0 || Kind == 4) ? 3u : (Kind == 3 ? 0u : 1u);
   Blend.pAttachments = Attachments.data();
   const VkDynamicState States[]{VK_DYNAMIC_STATE_VIEWPORT,
                                 VK_DYNAMIC_STATE_SCISSOR};
@@ -188,6 +195,8 @@ void Pipelines::refresh() {
   clear();
   Surface = pipeline(Builtin[0]->Module, Builtin[1]->Module, SurfaceLayout,
                      GPU.CelPass, 0);
+  SurfaceBlend = pipeline(Builtin[0]->Module, Builtin[1]->Module, SurfaceLayout,
+                          GPU.CelPass, 4);
   Shadow = pipeline(Builtin[6]->Module, Builtin[7]->Module, ShadowLayout,
                     GPU.ShadowPass, 3);
   Composite = pipeline(Builtin[2]->Module, Builtin[3]->Module, CompositeLayout,

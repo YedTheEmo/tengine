@@ -68,6 +68,7 @@ struct Image {
   VkImage Handle = VK_NULL_HANDLE;
   VkDeviceMemory Memory = VK_NULL_HANDLE;
   VkImageView View = VK_NULL_HANDLE;
+  uint32_t MipLevels = 1;
   ~Image();
 };
 
@@ -117,6 +118,7 @@ struct Globals {
 struct PointLightRecord {
   std::array<float, 4> PositionRadius{};
   std::array<float, 4> ColorIntensity{};
+  std::array<int32_t, 4> Shadow{-1, 0, 0, 0};
 };
 
 struct SpotLightRecord {
@@ -124,6 +126,12 @@ struct SpotLightRecord {
   std::array<float, 4> DirectionInnerCos{};
   std::array<float, 4> ColorIntensity{};
   std::array<float, 4> Cone{};
+  std::array<int32_t, 4> Shadow{-1, 0, 0, 0};
+};
+
+struct LocalShadowRecord {
+  math::Matrix4 ViewProjection;
+  std::array<float, 4> AtlasRect{};
 };
 
 struct Record {
@@ -147,8 +155,9 @@ static_assert(sizeof(Environment) == 32);
 static_assert(sizeof(QuadVertexData) == 32);
 static_assert(sizeof(assets::Vertex) == 32);
 static_assert(sizeof(Globals) == 464);
-static_assert(sizeof(PointLightRecord) == 32);
-static_assert(sizeof(SpotLightRecord) == 64);
+static_assert(sizeof(PointLightRecord) == 48);
+static_assert(sizeof(SpotLightRecord) == 80);
+static_assert(sizeof(LocalShadowRecord) == 80);
 static_assert(offsetof(Environment, RealTime) == 8);
 static_assert(offsetof(Environment, FrameIndex) == 12);
 static_assert(offsetof(Environment, Pointer) == 16);
@@ -168,13 +177,15 @@ struct Slot {
   VkDescriptorSet SkySet = VK_NULL_HANDLE;
   VkDescriptorSet PostSet = VK_NULL_HANDLE;
   std::unique_ptr<Buffer> GlobalBuffer, Records, PointLightBuffer,
-      SpotLightBuffer, EnvironmentBuffer, QuadVertices;
+      SpotLightBuffer, LocalShadowBuffer, EnvironmentBuffer, QuadVertices;
   std::array<std::unique_ptr<Image>, 4> Attachments;
   VkFramebuffer CelFramebuffer = VK_NULL_HANDLE;
   std::unique_ptr<Image> PostImage;
   VkFramebuffer CompositeFramebuffer = VK_NULL_HANDLE;
   std::unique_ptr<Image> ShadowImage;
   VkFramebuffer ShadowFramebuffer = VK_NULL_HANDLE;
+  std::unique_ptr<Image> LocalShadowImage;
+  VkFramebuffer LocalShadowFramebuffer = VK_NULL_HANDLE;
 };
 
 class Backend {
@@ -226,7 +237,8 @@ public:
                                  VkMemoryPropertyFlags MemoryFlags);
   std::unique_ptr<Image> image(uint32_t Width, uint32_t Height, VkFormat Format,
                                VkImageUsageFlags Usage,
-                               VkImageAspectFlags Aspect);
+                               VkImageAspectFlags Aspect,
+                               uint32_t MipLevels = 1);
   std::unique_ptr<Image> upload(const assets::ImageData &Data);
   std::unique_ptr<Texture> texture(const Image &Source,
                                    const assets::TextureOptions &Options);
@@ -305,6 +317,7 @@ public:
   VkPipelineLayout CompositeLayout = VK_NULL_HANDLE;
   VkPipelineLayout SkyLayout = VK_NULL_HANDLE;
   VkPipeline Surface = VK_NULL_HANDLE;
+  VkPipeline SurfaceBlend = VK_NULL_HANDLE;
   VkPipeline Shadow = VK_NULL_HANDLE;
   VkPipeline Composite = VK_NULL_HANDLE;
   VkPipeline Quad = VK_NULL_HANDLE;
@@ -339,6 +352,8 @@ struct WorldItem {
   Mesh *Geometry;
   Texture *Surface;
   Record Data;
+  bool AlphaBlend = false;
+  float CameraDistanceSq = 0;
 };
 
 struct OverlayItem {
@@ -349,10 +364,25 @@ struct OverlayItem {
 };
 
 inline constexpr uint32_t ShadowMapResolution = 2048;
+inline constexpr uint32_t LocalShadowAtlasGrid = 4;
+inline constexpr uint32_t LocalShadowTileSize =
+    ShadowMapResolution / LocalShadowAtlasGrid;
+inline constexpr uint32_t MaxLocalShadowTiles =
+    LocalShadowAtlasGrid * LocalShadowAtlasGrid;
+
+struct DrawPushData {
+  uint32_t Index = 0;
+  uint32_t ShadowIndex = 0;
+};
+
+struct LocalLightSetup {
+  std::vector<PointLightRecord> PointLights;
+  std::vector<SpotLightRecord> SpotLights;
+  std::vector<LocalShadowRecord> Shadows;
+};
 
 std::vector<WorldItem> world(const Frame &Frame, Resources &Resources);
-std::vector<PointLightRecord> pointLights(const Frame &Frame);
-std::vector<SpotLightRecord> spotLights(const Frame &Frame);
+LocalLightSetup localLights(const Frame &Frame);
 std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
                                  Pipelines &Programs,
                                  std::vector<QuadVertexData> &Vertices,
@@ -360,6 +390,9 @@ std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
 Globals globals(const Frame &Frame, VkExtent2D Extent);
 void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
                   std::span<const WorldItem> Items);
+void recordLocalShadows(Backend &GPU, Pipelines &Programs, Slot &Slot,
+                        std::span<const WorldItem> Items,
+                        uint32_t TileCount);
 void recordWorld(Backend &GPU, Pipelines &Programs, Slot &Slot,
                  std::span<const WorldItem> Items);
 void recordOverlay(Backend &GPU, Pipelines &Programs, Slot &Slot,

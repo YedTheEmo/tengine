@@ -1,5 +1,6 @@
 #include "RendererInternal.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -130,13 +131,19 @@ static WorldItem sprite(const SpriteDraw &Draw, const Frame &Frame,
   }
   const auto Normal = take(math::normalized(
       take(math::rotate(Facing, Draw.Options.LightingNormal))));
-  Record.LightingNormal = {Normal.X, Normal.Y, Normal.Z,
-                           Draw.Options.AlphaCutoff};
+  Record.LightingNormal = {
+      Normal.X, Normal.Y, Normal.Z,
+      Draw.Options.AlphaBlend ? -1.0f : Draw.Options.AlphaCutoff};
   Record.Flags = {
       Group,
       Draw.Options.Shading == scene::SpriteShading::AuthoredColor ? 1u : 0u,
       Draw.Options.Outlined ? 1u : 0u, 1};
-  return {Resources.SpriteQuad.get(), &Resources.texture(View.Texture), Record};
+  const float DX = Position.X - Frame.CameraPosition.X;
+  const float DY = Position.Y - Frame.CameraPosition.Y;
+  const float DZ = Position.Z - Frame.CameraPosition.Z;
+  const float DistSq = DX * DX + DY * DY + DZ * DZ;
+  return {Resources.SpriteQuad.get(), &Resources.texture(View.Texture), Record,
+          Draw.Options.AlphaBlend, DistSq};
 }
 
 std::vector<WorldItem> world(const Frame &Frame, Resources &Resources) {
@@ -249,32 +256,117 @@ static math::Matrix4 lightViewProjection(const Frame &Frame,
   return Projection * View;
 }
 
-std::vector<PointLightRecord> pointLights(const Frame &Frame) {
-  std::vector<PointLightRecord> Result;
-  Result.reserve(Frame.PointLights.size());
-  for (const auto &Light : Frame.PointLights) {
-    require(validate(Light));
-    Result.push_back(
-        {{Light.Position.X, Light.Position.Y, Light.Position.Z, Light.Radius},
-         {Light.Color[0], Light.Color[1], Light.Color[2], Light.Intensity}});
-  }
-  return Result;
+static math::Matrix4 perspectiveViewProjection(math::Vector3 Eye,
+                                               math::Vector3 Forward,
+                                               float FovRadians, float Near,
+                                               float Far) {
+  const math::Vector3 Hint =
+      std::abs(Forward.Y) > 0.99f ? math::Vector3{0, 0, Forward.Y > 0 ? -1.0f : 1.0f}
+                                  : math::Vector3{0, 1, 0};
+  const auto Right = take(math::normalized(math::cross(Forward, Hint)));
+  const auto Up = math::cross(Right, Forward);
+  math::Matrix4 View;
+  View.Elements = {Right.X,
+                   Up.X,
+                   -Forward.X,
+                   0,
+                   Right.Y,
+                   Up.Y,
+                   -Forward.Y,
+                   0,
+                   Right.Z,
+                   Up.Z,
+                   -Forward.Z,
+                   0,
+                   -math::dot(Right, Eye),
+                   -math::dot(Up, Eye),
+                   math::dot(Forward, Eye),
+                   1};
+  const float Focal = 1.0f / std::tan(FovRadians * 0.5f);
+  math::Matrix4 Projection;
+  Projection.Elements = {Focal,
+                         0,
+                         0,
+                         0,
+                         0,
+                         -Focal,
+                         0,
+                         0,
+                         0,
+                         0,
+                         Far / (Near - Far),
+                         -1,
+                         0,
+                         0,
+                         (Near * Far) / (Near - Far),
+                         0};
+  return Projection * View;
 }
 
-std::vector<SpotLightRecord> spotLights(const Frame &Frame) {
-  std::vector<SpotLightRecord> Result;
-  Result.reserve(Frame.SpotLights.size());
+static std::array<float, 4> localAtlasRect(uint32_t TileIndex) {
+  constexpr float Scale = 1.0f / static_cast<float>(LocalShadowAtlasGrid);
+  const float Col = static_cast<float>(TileIndex % LocalShadowAtlasGrid);
+  const float Row = static_cast<float>(TileIndex / LocalShadowAtlasGrid);
+  return {Col * Scale, Row * Scale, Scale, Scale};
+}
+
+LocalLightSetup localLights(const Frame &Frame) {
+  LocalLightSetup Result;
+  Result.PointLights.reserve(Frame.PointLights.size());
+  Result.SpotLights.reserve(Frame.SpotLights.size());
   constexpr float DegToRad = std::numbers::pi_v<float> / 180;
+  constexpr float HalfPi = std::numbers::pi_v<float> * 0.5f;
+  constexpr std::array<math::Vector3, 6> CubeDirs{
+      {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+
+  for (const auto &Light : Frame.PointLights) {
+    require(validate(Light));
+    int32_t ShadowIndex = -1;
+    if (Light.CastShadows) {
+      if (Result.Shadows.size() + 6 > MaxLocalShadowTiles)
+        throw Failure{
+            makeError("tengine: local shadow tile budget exceeded (max 16)")};
+      ShadowIndex = static_cast<int32_t>(Result.Shadows.size());
+      const float Near = std::min(0.1f, Light.Radius * 0.05f);
+      for (const auto &Dir : CubeDirs) {
+        const auto Tile = static_cast<uint32_t>(Result.Shadows.size());
+        Result.Shadows.push_back(
+            {perspectiveViewProjection(Light.Position, Dir, HalfPi, Near,
+                                       Light.Radius),
+             localAtlasRect(Tile)});
+      }
+    }
+    Result.PointLights.push_back(
+        {{Light.Position.X, Light.Position.Y, Light.Position.Z, Light.Radius},
+         {Light.Color[0], Light.Color[1], Light.Color[2], Light.Intensity},
+         {ShadowIndex, 0, 0, 0}});
+  }
+
   for (const auto &Light : Frame.SpotLights) {
     require(validate(Light));
     const auto Dir = take(math::normalized(Light.Direction));
     const float InnerCos = std::cos(Light.InnerAngleDegrees * DegToRad);
     const float OuterCos = std::cos(Light.OuterAngleDegrees * DegToRad);
-    Result.push_back(
+    int32_t ShadowIndex = -1;
+    if (Light.CastShadows) {
+      if (Result.Shadows.size() + 1 > MaxLocalShadowTiles)
+        throw Failure{
+            makeError("tengine: local shadow tile budget exceeded (max 16)")};
+      ShadowIndex = static_cast<int32_t>(Result.Shadows.size());
+      const float Fov =
+          std::max(Light.OuterAngleDegrees * 2.0f * DegToRad, 0.05f);
+      const float Near = std::min(0.1f, Light.Range * 0.05f);
+      Result.Shadows.push_back(
+          {perspectiveViewProjection(Light.Position, Dir, Fov, Near,
+                                     Light.Range),
+           localAtlasRect(static_cast<uint32_t>(ShadowIndex))});
+    }
+    Result.SpotLights.push_back(
         {{Light.Position.X, Light.Position.Y, Light.Position.Z, Light.Range},
          {Dir.X, Dir.Y, Dir.Z, InnerCos},
          {Light.Color[0], Light.Color[1], Light.Color[2], Light.Intensity},
-         {OuterCos, 0, 0, 0}});
+         {OuterCos, 0, 0, 0},
+         {ShadowIndex, 0, 0, 0}});
   }
   return Result;
 }
@@ -349,20 +441,78 @@ void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
                           nullptr);
   for (uint32_t I = 0; I < Items.size(); ++I) {
     const auto &Item = Items[I];
+    if (Item.AlphaBlend)
+      continue;
     const VkDeviceSize Offset = 0;
     vkCmdBindVertexBuffers(Slot.Command, 0, 1, &Item.Geometry->Vertices->Handle,
                            &Offset);
     vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             Programs.ShadowLayout, 1, 1, &Item.Surface->Set, 0,
                             nullptr);
+    const DrawPushData Push{I, 0};
     vkCmdPushConstants(Slot.Command, Programs.ShadowLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &I);
+                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Push), &Push);
     if (Item.Geometry->IndexCount) {
       vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
                            VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
     } else {
       vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+    }
+  }
+  vkCmdEndRenderPass(Slot.Command);
+}
+
+void recordLocalShadows(Backend &GPU, Pipelines &Programs, Slot &Slot,
+                        std::span<const WorldItem> Items, uint32_t TileCount) {
+  VkClearValue Clear{};
+  Clear.depthStencil = {1, 0};
+  VkRenderPassBeginInfo Begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  Begin.renderPass = GPU.ShadowPass;
+  Begin.framebuffer = Slot.LocalShadowFramebuffer;
+  Begin.renderArea.extent = {ShadowMapResolution, ShadowMapResolution};
+  Begin.clearValueCount = 1;
+  Begin.pClearValues = &Clear;
+  vkCmdBeginRenderPass(Slot.Command, &Begin, VK_SUBPASS_CONTENTS_INLINE);
+  vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    Programs.Shadow);
+  vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          Programs.ShadowLayout, 0, 1, &Slot.SceneSet, 0,
+                          nullptr);
+  for (uint32_t Tile = 0; Tile < TileCount; ++Tile) {
+    const int32_t X =
+        static_cast<int32_t>((Tile % LocalShadowAtlasGrid) * LocalShadowTileSize);
+    const int32_t Y =
+        static_cast<int32_t>((Tile / LocalShadowAtlasGrid) * LocalShadowTileSize);
+    const VkViewport Viewport{static_cast<float>(X),
+                              static_cast<float>(Y),
+                              static_cast<float>(LocalShadowTileSize),
+                              static_cast<float>(LocalShadowTileSize),
+                              0,
+                              1};
+    const VkRect2D Scissor{{X, Y}, {LocalShadowTileSize, LocalShadowTileSize}};
+    vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
+    vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
+    for (uint32_t I = 0; I < Items.size(); ++I) {
+      const auto &Item = Items[I];
+      if (Item.AlphaBlend)
+        continue;
+      const VkDeviceSize Offset = 0;
+      vkCmdBindVertexBuffers(Slot.Command, 0, 1,
+                             &Item.Geometry->Vertices->Handle, &Offset);
+      vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              Programs.ShadowLayout, 1, 1, &Item.Surface->Set, 0,
+                              nullptr);
+      const DrawPushData Push{I, Tile + 1};
+      vkCmdPushConstants(Slot.Command, Programs.ShadowLayout,
+                         VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Push), &Push);
+      if (Item.Geometry->IndexCount) {
+        vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
+                             VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
+      } else {
+        vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+      }
     }
   }
   vkCmdEndRenderPass(Slot.Command);
@@ -393,22 +543,54 @@ void recordWorld(Backend &GPU, Pipelines &Programs, Slot &Slot,
   vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           Programs.SurfaceLayout, 0, 1, &Slot.SceneSet, 0,
                           nullptr);
+  std::vector<uint32_t> Blended;
   for (uint32_t I = 0; I < Items.size(); ++I) {
     const auto &Item = Items[I];
+    if (Item.AlphaBlend) {
+      Blended.push_back(I);
+      continue;
+    }
     const VkDeviceSize Offset = 0;
     vkCmdBindVertexBuffers(Slot.Command, 0, 1, &Item.Geometry->Vertices->Handle,
                            &Offset);
     vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             Programs.SurfaceLayout, 1, 1, &Item.Surface->Set, 0,
                             nullptr);
+    const DrawPushData Push{I, 0};
     vkCmdPushConstants(Slot.Command, Programs.SurfaceLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &I);
+                       VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Push), &Push);
     if (Item.Geometry->IndexCount) {
       vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
                            VK_INDEX_TYPE_UINT32);
       vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
     } else {
       vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+    }
+  }
+  if (!Blended.empty()) {
+    std::sort(Blended.begin(), Blended.end(), [&](uint32_t A, uint32_t B) {
+      return Items[A].CameraDistanceSq > Items[B].CameraDistanceSq;
+    });
+    vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      Programs.SurfaceBlend);
+    for (uint32_t I : Blended) {
+      const auto &Item = Items[I];
+      const VkDeviceSize Offset = 0;
+      vkCmdBindVertexBuffers(Slot.Command, 0, 1,
+                             &Item.Geometry->Vertices->Handle, &Offset);
+      vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              Programs.SurfaceLayout, 1, 1, &Item.Surface->Set,
+                              0, nullptr);
+      const DrawPushData Push{I, 0};
+      vkCmdPushConstants(Slot.Command, Programs.SurfaceLayout,
+                         VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Push), &Push);
+      if (Item.Geometry->IndexCount) {
+        vkCmdBindIndexBuffer(Slot.Command, Item.Geometry->Indices->Handle, 0,
+                             VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(Slot.Command, Item.Geometry->IndexCount, 1, 0, 0, 0);
+      } else {
+        vkCmdDraw(Slot.Command, Item.Geometry->VertexCount, 1, 0, 0);
+      }
     }
   }
   vkCmdEndRenderPass(Slot.Command);

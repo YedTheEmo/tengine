@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <random>
 #include <set>
 #include <tuple>
 #include <type_traits>
@@ -140,6 +141,38 @@ struct Scene::Impl {
     bool Open = false;
   };
 
+  struct Particle {
+    assets::SpriteHandle Sprite;
+    uint32_t Frame = 0;
+    math::Vector3 PreviousPosition;
+    math::Vector3 Position;
+    math::Vector3 Velocity;
+    math::Vector3 Gravity;
+    float Age = 0;
+    float Lifetime = 0.6f;
+    float StartScale = 0.25f;
+    float EndScale = 0.05f;
+    std::array<float, 4> StartColor = {1, 1, 1, 1};
+    std::array<float, 4> EndColor = {1, 1, 1, 1};
+    SpriteOrientation Orientation = SpriteOrientation::Full;
+    ParticleBlendMode BlendMode = ParticleBlendMode::AlphaTest;
+    float AlphaCutoff = 0.5f;
+    bool Outlined = false;
+    bool Unlit = false;
+    bool StopOnCollision = false;
+    bool Stopped = false;
+  };
+
+  struct Decal {
+    assets::SpriteHandle Sprite;
+    uint32_t Frame = 0;
+    math::Matrix4 Placement;
+    math::Quaternion FacingRotation;
+    SpriteOptions Options;
+    float Age = 0;
+    float Lifetime = 0;
+  };
+
   SceneID ID;
   const assets::AssetManager *Assets = nullptr;
   HexMap Map;
@@ -150,6 +183,9 @@ struct Scene::Impl {
   std::map<std::string, MapPose> Markers;
   std::map<std::string, CameraInstance> Cameras;
   std::map<std::string, Barrier> Barriers;
+  std::vector<Particle> Particles;
+  std::vector<Decal> Decals;
+  std::mt19937 ParticleRng{0x54454E47u};
   std::optional<CameraInstance> Camera;
   std::optional<CameraInstance> PreviousCamera;
   bool Simulating = false;
@@ -1219,8 +1255,232 @@ void Scene::beginSimulationTick() {
   for (auto &Node : State->Nodes)
     if (Node.Alive)
       Node.Previous = Node.Current;
+  for (auto &Particle : State->Particles)
+    Particle.PreviousPosition = Particle.Position;
   State->PreviousCamera = State->Camera;
   State->Simulating = true;
+}
+
+void Scene::advanceParticles(float DeltaTime) {
+  if (!std::isfinite(DeltaTime) || DeltaTime <= 0)
+    return;
+  for (auto &Particle : State->Particles) {
+    Particle.Age += DeltaTime;
+    if (Particle.Age >= Particle.Lifetime || Particle.Stopped)
+      continue;
+    Particle.Velocity = Particle.Velocity + Particle.Gravity * DeltaTime;
+    const math::Vector3 Step = Particle.Velocity * DeltaTime;
+    math::Vector3 Next = Particle.Position + Step;
+    if (Particle.StopOnCollision && State->Physics) {
+      const float DistSq = math::dot(Step, Step);
+      if (DistSq > 1e-12f) {
+        const float Dist = std::sqrt(DistSq);
+        const physics::Ray Ray{Particle.Position, Step * (1.0f / Dist), Dist};
+        auto Hit = State->Physics->raycast(Ray);
+        if (Hit && *Hit) {
+          Next = (*Hit)->Position + (*Hit)->Normal * 0.01f;
+          Particle.Velocity = {0, 0, 0};
+          Particle.Stopped = true;
+        }
+      }
+    }
+    Particle.Position = Next;
+  }
+  std::erase_if(State->Particles, [](const Impl::Particle &Particle) {
+    return Particle.Age >= Particle.Lifetime;
+  });
+}
+
+Error Scene::emitParticles(uint32_t Count,
+                           const ParticleEmitterOptions &Options) {
+  if (Count == 0)
+    return Error::success();
+  if (!math::isFinite(Options.Position) || !math::isFinite(Options.Velocity) ||
+      !math::isFinite(Options.VelocitySpread) ||
+      !math::isFinite(Options.Gravity) || !std::isfinite(Options.Lifetime) ||
+      Options.Lifetime <= 0 || !std::isfinite(Options.LifetimeVariance) ||
+      Options.LifetimeVariance < 0 || !std::isfinite(Options.StartScale) ||
+      Options.StartScale <= 0 || !std::isfinite(Options.EndScale) ||
+      Options.EndScale < 0 || !tint(Options.StartColor) ||
+      !tint(Options.EndColor) || !std::isfinite(Options.AlphaCutoff) ||
+      Options.AlphaCutoff < 0 || Options.AlphaCutoff > 1 ||
+      (Options.BlendMode != ParticleBlendMode::AlphaTest &&
+       Options.BlendMode != ParticleBlendMode::AlphaBlend))
+    return makeError("tengine: invalid particle emitter options");
+  if (!State->Assets)
+    return makeError("tengine: scene has no asset manager");
+  auto SpriteData = State->Assets->sprite(Options.Sprite);
+  if (!SpriteData)
+    return SpriteData.takeError();
+  if (Options.Frame >= (*SpriteData)->Frames.size())
+    return makeError("tengine: particle sprite frame out of range");
+
+  constexpr size_t MaxParticles = 2048;
+  std::uniform_real_distribution<float> Unit(-1.0f, 1.0f);
+  for (uint32_t I = 0; I < Count; ++I) {
+    if (State->Particles.size() >= MaxParticles)
+      State->Particles.erase(State->Particles.begin());
+    Impl::Particle Particle;
+    Particle.Sprite = Options.Sprite;
+    Particle.Frame = Options.Frame;
+    Particle.PreviousPosition = Options.Position;
+    Particle.Position = Options.Position;
+    Particle.Velocity = {
+        Options.Velocity.X + Unit(State->ParticleRng) * Options.VelocitySpread.X,
+        Options.Velocity.Y + Unit(State->ParticleRng) * Options.VelocitySpread.Y,
+        Options.Velocity.Z +
+            Unit(State->ParticleRng) * Options.VelocitySpread.Z};
+    Particle.Gravity = Options.Gravity;
+    const float Variance = Unit(State->ParticleRng) * Options.LifetimeVariance;
+    Particle.Lifetime = std::max(0.05f, Options.Lifetime + Variance);
+    Particle.StartScale = Options.StartScale;
+    Particle.EndScale = Options.EndScale;
+    Particle.StartColor = Options.StartColor;
+    Particle.EndColor = Options.EndColor;
+    Particle.Orientation = Options.Orientation;
+    Particle.BlendMode = Options.BlendMode;
+    Particle.AlphaCutoff = Options.AlphaCutoff;
+    Particle.Outlined = Options.Outlined;
+    Particle.Unlit = Options.Unlit;
+    Particle.StopOnCollision = Options.StopOnCollision;
+    State->Particles.push_back(Particle);
+  }
+  return Error::success();
+}
+
+void Scene::clearParticles() { State->Particles.clear(); }
+
+size_t Scene::particleCount() const { return State->Particles.size(); }
+
+Expected<std::vector<ParticleSnapshot>>
+Scene::particleSnapshots(float Interpolation) const {
+  if (!std::isfinite(Interpolation))
+    return makeError("tengine: non-finite interpolation factor");
+  const float Alpha =
+      State->Simulating ? std::clamp(Interpolation, 0.0f, 1.0f) : 1.0f;
+  std::vector<ParticleSnapshot> Result;
+  Result.reserve(State->Particles.size());
+  for (const auto &Particle : State->Particles) {
+    const float Life =
+        std::clamp(Particle.Age / std::max(Particle.Lifetime, 1e-4f), 0.0f, 1.0f);
+    const float Scale = std::max(
+        Particle.StartScale + (Particle.EndScale - Particle.StartScale) * Life,
+        1e-4f);
+    const math::Vector3 Position =
+        interpolate(Particle.PreviousPosition, Particle.Position, Alpha);
+    auto Matrix = math::Transform{Position, {}, {Scale, Scale, Scale}}.matrix();
+    if (!Matrix)
+      return Matrix.takeError();
+    ParticleSnapshot Snapshot;
+    Snapshot.Sprite = Particle.Sprite;
+    Snapshot.Frame = Particle.Frame;
+    Snapshot.Placement = *Matrix;
+    Snapshot.Options.Size = {1, 1};
+    Snapshot.Options.Pivot = {0.5f, 0.5f};
+    Snapshot.Options.Orientation = Particle.Orientation;
+    Snapshot.Options.Shading = Particle.Unlit ? SpriteShading::AuthoredColor
+                                              : SpriteShading::CelLit;
+    for (size_t C = 0; C < 4; ++C)
+      Snapshot.Options.Tint[C] =
+          Particle.StartColor[C] +
+          (Particle.EndColor[C] - Particle.StartColor[C]) * Life;
+    Snapshot.Options.AlphaCutoff = Particle.AlphaCutoff;
+    Snapshot.Options.AlphaBlend =
+        Particle.BlendMode == ParticleBlendMode::AlphaBlend;
+    Snapshot.Options.Outlined = Particle.Outlined;
+    Result.push_back(Snapshot);
+  }
+  return Result;
+}
+
+void Scene::advanceDecals(float DeltaTime) {
+  if (!std::isfinite(DeltaTime) || DeltaTime <= 0)
+    return;
+  for (auto &Decal : State->Decals)
+    if (Decal.Lifetime > 0)
+      Decal.Age += DeltaTime;
+  std::erase_if(State->Decals, [](const Impl::Decal &Decal) {
+    return Decal.Lifetime > 0 && Decal.Age >= Decal.Lifetime;
+  });
+}
+
+Error Scene::addDecal(const DecalOptions &Options) {
+  if (!math::isFinite(Options.Position) || !math::isFinite(Options.Normal) ||
+      !std::isfinite(Options.Size[0]) || !std::isfinite(Options.Size[1]) ||
+      Options.Size[0] <= 0 || Options.Size[1] <= 0 ||
+      !std::isfinite(Options.RotationDegrees) ||
+      !std::isfinite(Options.NormalOffset) || Options.NormalOffset < 0 ||
+      !std::isfinite(Options.Lifetime) || Options.Lifetime < 0 ||
+      !tint(Options.Color) || !std::isfinite(Options.AlphaCutoff) ||
+      Options.AlphaCutoff < 0 || Options.AlphaCutoff > 1)
+    return makeError("tengine: invalid decal options");
+  auto Normal = math::normalized(Options.Normal);
+  if (!Normal)
+    return Normal.takeError();
+  if (!State->Assets)
+    return makeError("tengine: scene has no asset manager");
+  auto SpriteData = State->Assets->sprite(Options.Sprite);
+  if (!SpriteData)
+    return SpriteData.takeError();
+  if (Options.Frame >= (*SpriteData)->Frames.size())
+    return makeError("tengine: decal sprite frame out of range");
+
+  math::Quaternion Align{1, 0, 0, 0};
+  if (Normal->Z >= -0.999f) {
+    auto Rot = math::normalized(
+        math::Quaternion{-Normal->Y, Normal->X, 0, 1.0f + Normal->Z});
+    if (!Rot)
+      return Rot.takeError();
+    Align = *Rot;
+  }
+  auto Roll =
+      math::Quaternion::fromEulerDegrees(0, 0, Options.RotationDegrees);
+  if (!Roll)
+    return Roll.takeError();
+  auto Facing = math::normalized(Align * *Roll);
+  if (!Facing)
+    return Facing.takeError();
+
+  const math::Vector3 Pos = Options.Position + *Normal * Options.NormalOffset;
+  auto Matrix = math::Transform{Pos, *Facing, {1, 1, 1}}.matrix();
+  if (!Matrix)
+    return Matrix.takeError();
+
+  constexpr size_t MaxDecals = 512;
+  if (State->Decals.size() >= MaxDecals)
+    State->Decals.erase(State->Decals.begin());
+
+  Impl::Decal Entry;
+  Entry.Sprite = Options.Sprite;
+  Entry.Frame = Options.Frame;
+  Entry.Placement = *Matrix;
+  Entry.FacingRotation = *Facing;
+  Entry.Options.Size = Options.Size;
+  Entry.Options.Pivot = {0.5f, 0.5f};
+  Entry.Options.Orientation = SpriteOrientation::Fixed;
+  Entry.Options.Shading =
+      Options.Unlit ? SpriteShading::AuthoredColor : SpriteShading::CelLit;
+  Entry.Options.Tint = Options.Color;
+  Entry.Options.LightingNormal = {0, 0, 1};
+  Entry.Options.AlphaCutoff = Options.AlphaCutoff;
+  Entry.Options.AlphaBlend = Options.AlphaBlend;
+  Entry.Options.Outlined = Options.Outlined;
+  Entry.Lifetime = Options.Lifetime;
+  State->Decals.push_back(Entry);
+  return Error::success();
+}
+
+void Scene::clearDecals() { State->Decals.clear(); }
+
+size_t Scene::decalCount() const { return State->Decals.size(); }
+
+Expected<std::vector<DecalSnapshot>> Scene::decalSnapshots() const {
+  std::vector<DecalSnapshot> Result;
+  Result.reserve(State->Decals.size());
+  for (const auto &Decal : State->Decals)
+    Result.push_back({Decal.Sprite, Decal.Frame, Decal.Placement,
+                      Decal.FacingRotation, Decal.Options});
+  return Result;
 }
 
 namespace detail {
@@ -1228,6 +1488,8 @@ void SceneAccess::beginTick(Scene &Scene) { Scene.beginSimulationTick(); }
 
 void SceneAccess::finishTick(Scene &Scene, float DeltaTime) {
   Scene.advanceSpriteAnimations(DeltaTime);
+  Scene.advanceParticles(DeltaTime);
+  Scene.advanceDecals(DeltaTime);
   Scene.State->Simulating = false;
 }
 
@@ -1235,6 +1497,8 @@ void SceneAccess::resetInterpolation(Scene &Scene) {
   for (auto &Node : Scene.State->Nodes)
     if (Node.Alive)
       Node.Previous = Node.Current;
+  for (auto &Particle : Scene.State->Particles)
+    Particle.PreviousPosition = Particle.Position;
   Scene.State->PreviousCamera = Scene.State->Camera;
   Scene.State->Simulating = false;
 }

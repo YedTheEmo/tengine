@@ -90,6 +90,8 @@ Error Renderer::drawScene(const scene::Scene &Scene, Frame &Frame,
     const auto Camera = detail::take(
         Scene.cameraMatrices(Size.Width, Size.Height, Interpolation));
     const auto Objects = detail::take(Scene.snapshot(Interpolation));
+    const auto Particles = detail::take(Scene.particleSnapshots(Interpolation));
+    const auto Decals = detail::take(Scene.decalSnapshots());
     auto Commands = Frame.World;
     for (const auto &Object : Objects) {
       if (!Object.Visible)
@@ -114,6 +116,17 @@ Error Renderer::drawScene(const scene::Scene &Scene, Frame &Frame,
           },
           Object.Resource);
     }
+    for (const auto &Particle : Particles) {
+      detail::take(State->Resources->Assets.sprite(Particle.Sprite));
+      Commands.sprite({Particle.Sprite, Particle.Placement,
+                       Particle.FacingRotation, Particle.Frame,
+                       Particle.Options});
+    }
+    for (const auto &Decal : Decals) {
+      detail::take(State->Resources->Assets.sprite(Decal.Sprite));
+      Commands.sprite({Decal.Sprite, Decal.Placement, Decal.FacingRotation,
+                       Decal.Frame, Decal.Options});
+    }
     Frame.World = std::move(Commands);
     Frame.View = Camera.View;
     Frame.ViewProjection = Camera.ViewProjection;
@@ -136,8 +149,10 @@ Error Renderer::present(const Frame &Frame) {
     detail::require(validate(Frame.PostProcess));
     const auto Globals = detail::globals(Frame, GPU.Extent);
     const auto World = detail::world(Frame, *State->Resources);
-    const auto Lights = detail::pointLights(Frame);
-    const auto Spots = detail::spotLights(Frame);
+    const auto LocalLights = detail::localLights(Frame);
+    const auto &Lights = LocalLights.PointLights;
+    const auto &Spots = LocalLights.SpotLights;
+    const auto &LocalShadows = LocalLights.Shadows;
     const bool DrawSky =
         Frame.Sky.Mode != SkyMode::None || Frame.Sky.ProgramOverride;
     VkPipeline SkyPipeline = VK_NULL_HANDLE;
@@ -187,6 +202,9 @@ Error Renderer::present(const Frame &Frame) {
     if (SpotBytes > Properties.limits.maxStorageBufferRange)
       return makeError(
           "tengine: frame spot lights exceed device storage-buffer range");
+    const auto LocalShadowBytes =
+        std::max<size_t>(LocalShadows.size(), 1) *
+        sizeof(detail::LocalShadowRecord);
     GPU.ensureBuffer(Slot.GlobalBuffer, sizeof(Globals),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     GPU.ensureBuffer(Slot.Records, RecordBytes,
@@ -194,6 +212,8 @@ Error Renderer::present(const Frame &Frame) {
     GPU.ensureBuffer(Slot.PointLightBuffer, LightBytes,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     GPU.ensureBuffer(Slot.SpotLightBuffer, SpotBytes,
+                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    GPU.ensureBuffer(Slot.LocalShadowBuffer, LocalShadowBytes,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     GPU.ensureBuffer(Slot.EnvironmentBuffer, sizeof(Environment),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -205,6 +225,9 @@ Error Renderer::present(const Frame &Frame) {
         Lights.data(), Lights.size() * sizeof(detail::PointLightRecord));
     Slot.SpotLightBuffer->write(
         Spots.data(), Spots.size() * sizeof(detail::SpotLightRecord));
+    Slot.LocalShadowBuffer->write(
+        LocalShadows.data(),
+        LocalShadows.size() * sizeof(detail::LocalShadowRecord));
     Slot.EnvironmentBuffer->write(&Environment, sizeof(Environment));
     Slot.QuadVertices->write(Vertices.data(),
                              Vertices.size() * sizeof(detail::QuadVertexData));
@@ -230,6 +253,9 @@ Error Renderer::present(const Frame &Frame) {
 
       // Render shadow map and world attachments first; composite into PostImage.
       detail::recordShadow(GPU, *State->Programs, Slot, World);
+      detail::recordLocalShadows(
+          GPU, *State->Programs, Slot, World,
+          static_cast<uint32_t>(LocalShadows.size()));
       detail::recordWorld(GPU, *State->Programs, Slot, World);
       VkClearValue Clear{};
       std::copy(Frame.ClearColor.begin(), Frame.ClearColor.end(),

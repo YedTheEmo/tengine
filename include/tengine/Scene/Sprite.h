@@ -27,6 +27,7 @@ struct SpriteOptions {
   std::array<float, 4> Tint = {1, 1, 1, 1};
   math::Vector3 LightingNormal = {0, 0, -1};
   float AlphaCutoff = .5f;
+  bool AlphaBlend = false;
   bool Outlined = true;
 };
 

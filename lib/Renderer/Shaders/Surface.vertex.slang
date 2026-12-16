@@ -2,6 +2,7 @@
 
 struct PushData {
   uint Index;
+  uint ShadowIndex;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushData> Push;

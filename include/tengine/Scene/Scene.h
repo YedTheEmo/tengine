@@ -10,7 +10,9 @@
 #include "tengine/Assets/Model/Model.h"
 #include "tengine/Camera/Camera.h"
 #include "tengine/Physics/CollisionResponse/Response.h"
+#include "tengine/Scene/Decals.h"
 #include "tengine/Scene/HexMap.h"
+#include "tengine/Scene/Particles.h"
 #include "tengine/Scene/Sprite.h"
 
 #include <cstdint>
@@ -124,6 +126,17 @@ public:
                    const SpritePlaybackOptions &Options = {});
   Error pauseSprite(ObjectHandle Object);
   Error resumeSprite(ObjectHandle Object);
+
+  Error emitParticles(uint32_t Count, const ParticleEmitterOptions &Options);
+  void clearParticles();
+  size_t particleCount() const;
+  Expected<std::vector<ParticleSnapshot>>
+  particleSnapshots(float Interpolation = 1) const;
+
+  Error addDecal(const DecalOptions &Options);
+  void clearDecals();
+  size_t decalCount() const;
+  Expected<std::vector<DecalSnapshot>> decalSnapshots() const;
   Expected<ObjectHandle> createModelAt(assets::ModelHandle Model,
                                        const HexPlacementPose &Placement,
                                        const ModelOptions &Options = {});
@@ -169,6 +182,8 @@ private:
   friend class detail::SceneAccess;
   void beginSimulationTick();
   void advanceSpriteAnimations(float DeltaTime);
+  void advanceParticles(float DeltaTime);
+  void advanceDecals(float DeltaTime);
   struct Impl;
   explicit Scene(std::unique_ptr<Impl> State);
   std::unique_ptr<Impl> State;

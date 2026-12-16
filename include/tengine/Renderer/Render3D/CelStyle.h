@@ -50,6 +50,7 @@ struct PointLight {
   float Radius = 10.0f;
   std::array<float, 3> Color = {1, 1, 1};
   float Intensity = 1.0f;
+  bool CastShadows = false;
 };
 
 struct SpotLight {
@@ -60,6 +61,7 @@ struct SpotLight {
   float OuterAngleDegrees = 35.0f;
   std::array<float, 3> Color = {1, 1, 1};
   float Intensity = 1.0f;
+  bool CastShadows = false;
 };
 
 enum class SkyMode { None, Gradient, Texture2D };

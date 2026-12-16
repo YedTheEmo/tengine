@@ -108,14 +108,17 @@ std::unique_ptr<Buffer> Backend::buffer(VkDeviceSize Size,
 
 std::unique_ptr<Image> Backend::image(uint32_t Width, uint32_t Height,
                                       VkFormat Format, VkImageUsageFlags Usage,
-                                      VkImageAspectFlags Aspect) {
+                                      VkImageAspectFlags Aspect,
+                                      uint32_t MipLevels) {
   auto Value = std::make_unique<Image>();
   Value->Device = Device;
+  Value->MipLevels = MipLevels;
   VkImageCreateInfo Info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   Info.imageType = VK_IMAGE_TYPE_2D;
   Info.format = Format;
   Info.extent = {Width, Height, 1};
-  Info.mipLevels = Info.arrayLayers = 1;
+  Info.mipLevels = MipLevels;
+  Info.arrayLayers = 1;
   Info.samples = VK_SAMPLE_COUNT_1_BIT;
   Info.tiling = VK_IMAGE_TILING_OPTIMAL;
   Info.usage = Usage;
@@ -135,7 +138,7 @@ std::unique_ptr<Image> Backend::image(uint32_t Width, uint32_t Height,
   View.image = Value->Handle;
   View.viewType = VK_IMAGE_VIEW_TYPE_2D;
   View.format = Format;
-  View.subresourceRange = {Aspect, 0, 1, 0, 1};
+  View.subresourceRange = {Aspect, 0, MipLevels, 0, 1};
   check(vkCreateImageView(Device, &View, nullptr, &Value->View),
         "vkCreateImageView");
   return Value;
@@ -188,10 +191,24 @@ std::unique_ptr<Image> Backend::upload(const assets::ImageData &Data) {
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
   Staging->write(Data.RGBA.data(), Data.RGBA.size());
+  VkFormatProperties FormatProps{};
+  vkGetPhysicalDeviceFormatProperties(Physical, VK_FORMAT_R8G8B8A8_SRGB,
+                                      &FormatProps);
+  constexpr VkFormatFeatureFlags BlitFeatures =
+      VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+  const bool CanBlit =
+      (FormatProps.optimalTilingFeatures & BlitFeatures) == BlitFeatures;
+  const uint32_t MipLevels =
+      CanBlit ? static_cast<uint32_t>(
+                    std::floor(std::log2(std::max(Data.Width, Data.Height)))) +
+                    1u
+              : 1u;
   auto Value =
       image(Data.Width, Data.Height, VK_FORMAT_R8G8B8A8_SRGB,
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT);
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT, MipLevels);
   immediate([&](VkCommandBuffer Command) {
     VkImageMemoryBarrier Barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     Barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -199,7 +216,7 @@ std::unique_ptr<Image> Backend::upload(const assets::ImageData &Data) {
     Barrier.srcQueueFamilyIndex = Barrier.dstQueueFamilyIndex =
         VK_QUEUE_FAMILY_IGNORED;
     Barrier.image = Value->Handle;
-    Barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    Barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, MipLevels, 0, 1};
     Barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(Command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                          VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
@@ -209,6 +226,47 @@ std::unique_ptr<Image> Backend::upload(const assets::ImageData &Data) {
     Copy.imageExtent = {Data.Width, Data.Height, 1};
     vkCmdCopyBufferToImage(Command, Staging->Handle, Value->Handle,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &Copy);
+
+    int32_t MipWidth = static_cast<int32_t>(Data.Width);
+    int32_t MipHeight = static_cast<int32_t>(Data.Height);
+    Barrier.subresourceRange.levelCount = 1;
+    for (uint32_t I = 1; I < MipLevels; ++I) {
+      Barrier.subresourceRange.baseMipLevel = I - 1;
+      Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      Barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      Barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+      vkCmdPipelineBarrier(Command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                           nullptr, 1, &Barrier);
+
+      const int32_t NextWidth = std::max(1, MipWidth / 2);
+      const int32_t NextHeight = std::max(1, MipHeight / 2);
+      VkImageBlit Blit{};
+      Blit.srcOffsets[0] = {0, 0, 0};
+      Blit.srcOffsets[1] = {MipWidth, MipHeight, 1};
+      Blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, I - 1, 0, 1};
+      Blit.dstOffsets[0] = {0, 0, 0};
+      Blit.dstOffsets[1] = {NextWidth, NextHeight, 1};
+      Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, I, 0, 1};
+      vkCmdBlitImage(Command, Value->Handle,
+                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, Value->Handle,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &Blit,
+                     VK_FILTER_LINEAR);
+
+      Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      Barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      Barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+      Barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      vkCmdPipelineBarrier(Command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                           0, 0, nullptr, 0, nullptr, 1, &Barrier);
+      MipWidth = NextWidth;
+      MipHeight = NextHeight;
+    }
+
+    Barrier.subresourceRange.baseMipLevel = MipLevels - 1;
     Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     Barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -246,7 +304,14 @@ Backend::texture(const Image &Source, const assets::TextureOptions &Options) {
   VkSamplerCreateInfo Sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   Sampler.minFilter = Filter(Options.Minification);
   Sampler.magFilter = Filter(Options.Magnification);
-  Sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  Sampler.mipmapMode = Options.Minification == assets::TextureFilter::Nearest
+                           ? VK_SAMPLER_MIPMAP_MODE_NEAREST
+                           : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  Sampler.minLod = 0.0f;
+  Sampler.maxLod =
+      Options.Mipmaps && Source.MipLevels > 0
+          ? static_cast<float>(Source.MipLevels - 1)
+          : 0.0f;
   Sampler.addressModeU = Wrap(Options.U);
   Sampler.addressModeV = Wrap(Options.V);
   Sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;

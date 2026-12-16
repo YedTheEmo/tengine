@@ -22,6 +22,7 @@ struct Globals {
 struct PointLightRecord {
   float4 PositionRadius;
   float4 ColorIntensity;
+  int4 Shadow;
 };
 
 struct SpotLightRecord {
@@ -29,6 +30,12 @@ struct SpotLightRecord {
   float4 DirectionInnerCos;
   float4 ColorIntensity;
   float4 Cone;
+  int4 Shadow;
+};
+
+struct LocalShadowRecord {
+  column_major float4x4 ViewProjection;
+  float4 AtlasRect;
 };
 
 struct Record {
@@ -47,3 +54,5 @@ struct Record {
 [[vk::binding(3, 0)]] Texture2D<float> ShadowMap;
 [[vk::binding(4, 0)]] SamplerState ShadowSampler;
 [[vk::binding(5, 0)]] StructuredBuffer<SpotLightRecord> SpotLights;
+[[vk::binding(6, 0)]] Texture2D<float> LocalShadowMap;
+[[vk::binding(7, 0)]] StructuredBuffer<LocalShadowRecord> LocalShadows;
