@@ -261,6 +261,24 @@ std::vector<PointLightRecord> pointLights(const Frame &Frame) {
   return Result;
 }
 
+std::vector<SpotLightRecord> spotLights(const Frame &Frame) {
+  std::vector<SpotLightRecord> Result;
+  Result.reserve(Frame.SpotLights.size());
+  constexpr float DegToRad = std::numbers::pi_v<float> / 180;
+  for (const auto &Light : Frame.SpotLights) {
+    require(validate(Light));
+    const auto Dir = take(math::normalized(Light.Direction));
+    const float InnerCos = std::cos(Light.InnerAngleDegrees * DegToRad);
+    const float OuterCos = std::cos(Light.OuterAngleDegrees * DegToRad);
+    Result.push_back(
+        {{Light.Position.X, Light.Position.Y, Light.Position.Z, Light.Range},
+         {Dir.X, Dir.Y, Dir.Z, InnerCos},
+         {Light.Color[0], Light.Color[1], Light.Color[2], Light.Intensity},
+         {OuterCos, 0, 0, 0}});
+  }
+  return Result;
+}
+
 Globals globals(const Frame &Frame, VkExtent2D Extent) {
   require(validate(Frame.Cel));
   require(validate(Frame.Sky));
@@ -297,7 +315,8 @@ Globals globals(const Frame &Frame, VkExtent2D Extent) {
   Value.Shadow = {Frame.Cel.ShadowVisibility, 0,
                   static_cast<float>(ShadowMapResolution),
                   static_cast<float>(Frame.PointLights.size())};
-  Value.Info = {Extent.width, Extent.height, Frame.Cel.Outline.WidthPixels, 0};
+  Value.Info = {Extent.width, Extent.height, Frame.Cel.Outline.WidthPixels,
+                static_cast<uint32_t>(Frame.SpotLights.size())};
   Value.SkyInfo = {static_cast<uint32_t>(Frame.Sky.Mode),
                    static_cast<uint32_t>(Frame.Sky.Projection), 0, 0};
   return Value;

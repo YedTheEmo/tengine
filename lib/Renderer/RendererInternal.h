@@ -119,6 +119,13 @@ struct PointLightRecord {
   std::array<float, 4> ColorIntensity{};
 };
 
+struct SpotLightRecord {
+  std::array<float, 4> PositionRange{};
+  std::array<float, 4> DirectionInnerCos{};
+  std::array<float, 4> ColorIntensity{};
+  std::array<float, 4> Cone{};
+};
+
 struct Record {
   math::Matrix4 Model;
   math::Matrix4 ShadowModel;
@@ -139,8 +146,9 @@ static_assert(sizeof(Record) == 256);
 static_assert(sizeof(Environment) == 32);
 static_assert(sizeof(QuadVertexData) == 32);
 static_assert(sizeof(assets::Vertex) == 32);
-static_assert(sizeof(Globals) == 432);
+static_assert(sizeof(Globals) == 464);
 static_assert(sizeof(PointLightRecord) == 32);
+static_assert(sizeof(SpotLightRecord) == 64);
 static_assert(offsetof(Environment, RealTime) == 8);
 static_assert(offsetof(Environment, FrameIndex) == 12);
 static_assert(offsetof(Environment, Pointer) == 16);
@@ -160,7 +168,7 @@ struct Slot {
   VkDescriptorSet SkySet = VK_NULL_HANDLE;
   VkDescriptorSet PostSet = VK_NULL_HANDLE;
   std::unique_ptr<Buffer> GlobalBuffer, Records, PointLightBuffer,
-      EnvironmentBuffer, QuadVertices;
+      SpotLightBuffer, EnvironmentBuffer, QuadVertices;
   std::array<std::unique_ptr<Image>, 4> Attachments;
   VkFramebuffer CelFramebuffer = VK_NULL_HANDLE;
   std::unique_ptr<Image> PostImage;
@@ -344,6 +352,7 @@ inline constexpr uint32_t ShadowMapResolution = 2048;
 
 std::vector<WorldItem> world(const Frame &Frame, Resources &Resources);
 std::vector<PointLightRecord> pointLights(const Frame &Frame);
+std::vector<SpotLightRecord> spotLights(const Frame &Frame);
 std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
                                  Pipelines &Programs,
                                  std::vector<QuadVertexData> &Vertices,

@@ -25,6 +25,7 @@ struct Frame {
   SkyStyle Sky;
   PostProcessStyle PostProcess;
   std::vector<PointLight> PointLights;
+  std::vector<SpotLight> SpotLights;
   Draw3D World;
   Draw2D Screen;
   size_t UIOverlayStart = 0;

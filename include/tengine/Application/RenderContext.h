@@ -55,6 +55,7 @@ public:
   const renderer::CelStyle &celStyle() const;
   Error setCelStyle(const renderer::CelStyle &Style);
   Error addPointLight(const renderer::PointLight &Light);
+  Error addSpotLight(const renderer::SpotLight &Light);
   const renderer::Color &clearColor() const;
   Error setClearColor(const renderer::Color &Color);
   const renderer::SkyStyle &sky() const;

@@ -137,6 +137,7 @@ Error Renderer::present(const Frame &Frame) {
     const auto Globals = detail::globals(Frame, GPU.Extent);
     const auto World = detail::world(Frame, *State->Resources);
     const auto Lights = detail::pointLights(Frame);
+    const auto Spots = detail::spotLights(Frame);
     const bool DrawSky =
         Frame.Sky.Mode != SkyMode::None || Frame.Sky.ProgramOverride;
     VkPipeline SkyPipeline = VK_NULL_HANDLE;
@@ -181,11 +182,18 @@ Error Renderer::present(const Frame &Frame) {
     if (LightBytes > Properties.limits.maxStorageBufferRange)
       return makeError(
           "tengine: frame point lights exceed device storage-buffer range");
+    const auto SpotBytes =
+        std::max<size_t>(Spots.size(), 1) * sizeof(detail::SpotLightRecord);
+    if (SpotBytes > Properties.limits.maxStorageBufferRange)
+      return makeError(
+          "tengine: frame spot lights exceed device storage-buffer range");
     GPU.ensureBuffer(Slot.GlobalBuffer, sizeof(Globals),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     GPU.ensureBuffer(Slot.Records, RecordBytes,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     GPU.ensureBuffer(Slot.PointLightBuffer, LightBytes,
+                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    GPU.ensureBuffer(Slot.SpotLightBuffer, SpotBytes,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     GPU.ensureBuffer(Slot.EnvironmentBuffer, sizeof(Environment),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -195,6 +203,8 @@ Error Renderer::present(const Frame &Frame) {
     Slot.GlobalBuffer->write(&Globals, sizeof(Globals));
     Slot.PointLightBuffer->write(
         Lights.data(), Lights.size() * sizeof(detail::PointLightRecord));
+    Slot.SpotLightBuffer->write(
+        Spots.data(), Spots.size() * sizeof(detail::SpotLightRecord));
     Slot.EnvironmentBuffer->write(&Environment, sizeof(Environment));
     Slot.QuadVertices->write(Vertices.data(),
                              Vertices.size() * sizeof(detail::QuadVertexData));

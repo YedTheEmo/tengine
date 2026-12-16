@@ -24,6 +24,13 @@ struct PointLightRecord {
   float4 ColorIntensity;
 };
 
+struct SpotLightRecord {
+  float4 PositionRange;
+  float4 DirectionInnerCos;
+  float4 ColorIntensity;
+  float4 Cone;
+};
+
 struct Record {
   column_major float4x4 Model;
   column_major float4x4 ShadowModel;
@@ -39,3 +46,4 @@ struct Record {
 [[vk::binding(2, 0)]] StructuredBuffer<PointLightRecord> PointLights;
 [[vk::binding(3, 0)]] Texture2D<float> ShadowMap;
 [[vk::binding(4, 0)]] SamplerState ShadowSampler;
+[[vk::binding(5, 0)]] StructuredBuffer<SpotLightRecord> SpotLights;

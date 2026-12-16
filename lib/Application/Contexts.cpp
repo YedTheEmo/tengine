@@ -435,6 +435,15 @@ Error RenderContext::addPointLight(const renderer::PointLight &Light) {
   return Error::success();
 }
 
+Error RenderContext::addSpotLight(const renderer::SpotLight &Light) {
+  if (!Owner.Frame)
+    return makeError("tengine: spot lights require a render callback");
+  if (auto Failure = renderer::validate(Light))
+    return Failure;
+  Owner.Frame->SpotLights.push_back(Light);
+  return Error::success();
+}
+
 const renderer::Color &RenderContext::clearColor() const {
   return Owner.Frame ? Owner.Frame->ClearColor : Owner.ActiveClearColor;
 }

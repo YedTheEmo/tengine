@@ -49,6 +49,36 @@ float3 pointLighting(float3 World, float3 N) {
   return Sum;
 }
 
+float3 spotLighting(float3 World, float3 N) {
+  float3 Sum = float3(0, 0, 0);
+  uint Count = Scene.Info.w;
+  for (uint I = 0; I < Count; ++I) {
+    SpotLightRecord Light = SpotLights[I];
+    float3 ToLight = Light.PositionRange.xyz - World;
+    float Dist = length(ToLight);
+    float Range = Light.PositionRange.w;
+    if (Dist >= Range || Dist <= 1e-6)
+      continue;
+    float3 LightDir = ToLight / Dist;
+    float CosTheta = dot(-LightDir, Light.DirectionInnerCos.xyz);
+    float InnerCos = Light.DirectionInnerCos.w;
+    float OuterCos = Light.Cone.x;
+    float Cone = (InnerCos <= OuterCos + 1e-5)
+                     ? step(OuterCos, CosTheta)
+                     : smoothstep(OuterCos, InnerCos, CosTheta);
+    if (Cone <= 0.0)
+      continue;
+    float Amount = saturate(dot(N, LightDir));
+    uint Band =
+        Amount < Scene.Parameters.x ? 0 : (Amount < Scene.Parameters.y ? 1 : 2);
+    float Falloff = 1.0 - Dist / Range;
+    Falloff *= Falloff;
+    Sum += Light.ColorIntensity.rgb *
+           (Light.ColorIntensity.w * Falloff * Cone * Scene.Bands[Band].rgb);
+  }
+  return Sum;
+}
+
 Output main([[vk::location(0)]] float2 UV : TEXCOORD0,
             [[vk::location(1)]] float3 Normal : TEXCOORD1,
             [[vk::location(2)]] float3 World : TEXCOORD2,
@@ -69,7 +99,7 @@ Output main([[vk::location(0)]] float2 UV : TEXCOORD0,
     float Visibility = shadowFactor(World, N);
     float3 Lit = Scene.AmbientColor.rgb +
                  Scene.Bands[Band].rgb * Scene.LightColor.rgb * Visibility +
-                 pointLighting(World, N);
+                 pointLighting(World, N) + spotLighting(World, N);
     Base.rgb *= Lit;
   }
 

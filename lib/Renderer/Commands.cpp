@@ -136,6 +136,26 @@ Error validate(const PointLight &Light) {
   return Error::success();
 }
 
+Error validate(const SpotLight &Light) {
+  if (!math::isFinite(Light.Position) || !math::isFinite(Light.Direction))
+    return makeError("tengine: spot light position and direction must be finite");
+  if (!math::normalized(Light.Direction))
+    return makeError("tengine: spot light direction must be non-zero");
+  if (!std::isfinite(Light.Range) || Light.Range <= 0)
+    return makeError("tengine: spot light range must be positive");
+  if (!std::isfinite(Light.InnerAngleDegrees) ||
+      !std::isfinite(Light.OuterAngleDegrees) || Light.InnerAngleDegrees < 0 ||
+      Light.OuterAngleDegrees < Light.InnerAngleDegrees ||
+      Light.OuterAngleDegrees > 90)
+    return makeError("tengine: invalid spot light cone angles");
+  for (float Value : Light.Color)
+    if (!std::isfinite(Value) || Value < 0 || Value > 1)
+      return makeError("tengine: spot light color must be within [0,1]");
+  if (!std::isfinite(Light.Intensity) || Light.Intensity < 0)
+    return makeError("tengine: spot light intensity must be non-negative");
+  return Error::success();
+}
+
 Error validate(const SkyStyle &Style) {
   if (Style.Mode != SkyMode::None && Style.Mode != SkyMode::Gradient &&
       Style.Mode != SkyMode::Texture2D)

@@ -52,6 +52,16 @@ struct PointLight {
   float Intensity = 1.0f;
 };
 
+struct SpotLight {
+  math::Vector3 Position;
+  math::Vector3 Direction = {0, -1, 0};
+  float Range = 15.0f;
+  float InnerAngleDegrees = 20.0f;
+  float OuterAngleDegrees = 35.0f;
+  std::array<float, 3> Color = {1, 1, 1};
+  float Intensity = 1.0f;
+};
+
 enum class SkyMode { None, Gradient, Texture2D };
 
 enum class SkyProjection { Equirectangular, Screen };
@@ -75,6 +85,7 @@ struct PostProcessStyle {
 
 Error validate(const CelStyle &Style);
 Error validate(const PointLight &Light);
+Error validate(const SpotLight &Light);
 Error validate(const SkyStyle &Style);
 Error validate(const PostProcessStyle &Style);
 } // namespace tengine::renderer

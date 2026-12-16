@@ -36,6 +36,7 @@ Backend::~Backend() {
       Slot.GlobalBuffer.reset();
       Slot.Records.reset();
       Slot.PointLightBuffer.reset();
+      Slot.SpotLightBuffer.reset();
       Slot.EnvironmentBuffer.reset();
       Slot.QuadVertices.reset();
       if (Slot.ShadowFramebuffer)
@@ -295,7 +296,7 @@ void Backend::createLayouts() {
   };
   const VkShaderStageFlags Stages =
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-  const std::array<VkDescriptorSetLayoutBinding, 5> Scene{
+  const std::array<VkDescriptorSetLayoutBinding, 6> Scene{
       {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, Stages, nullptr},
        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, Stages, nullptr},
        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -303,6 +304,8 @@ void Backend::createLayouts() {
        {3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
         nullptr},
        {4, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr},
+       {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
         nullptr}}};
   Create(Scene, SceneLayout);
   Create(std::span(Scene).first(1), QuadLayout);
@@ -342,7 +345,7 @@ void Backend::createSlots() {
     check(vkCreateSemaphore(Device, &Semaphore, nullptr, &Slot.Acquired),
           "vkCreateSemaphore");
     const VkDescriptorPoolSize Sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
                                        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 6},
                                        {VK_DESCRIPTOR_TYPE_SAMPLER, 2}};
     VkDescriptorPoolCreateInfo Descriptors{
@@ -845,8 +848,9 @@ void Backend::updateSlot(Slot &Slot) {
       {Slot.GlobalBuffer->Handle, 0, sizeof(Globals)},
       {Slot.Records->Handle, 0, Slot.Records->Size},
       {Slot.PointLightBuffer->Handle, 0, Slot.PointLightBuffer->Size},
-      {Slot.EnvironmentBuffer->Handle, 0, sizeof(Environment)}};
-  std::array<VkWriteDescriptorSet, 12> Writes{};
+      {Slot.EnvironmentBuffer->Handle, 0, sizeof(Environment)},
+      {Slot.SpotLightBuffer->Handle, 0, Slot.SpotLightBuffer->Size}};
+  std::array<VkWriteDescriptorSet, 13> Writes{};
   for (unsigned I = 0; I < 4; ++I) {
     auto &DescriptorWrite = Writes[I];
     DescriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -898,6 +902,12 @@ void Backend::updateSlot(Slot &Slot) {
     DescriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     DescriptorWrite.pBufferInfo = I == 0 ? &Buffers[0] : &Buffers[3];
   }
+  Writes[12].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  Writes[12].dstSet = Slot.SceneSet;
+  Writes[12].dstBinding = 5;
+  Writes[12].descriptorCount = 1;
+  Writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Writes[12].pBufferInfo = &Buffers[4];
   vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
                          Writes.data(), 0, nullptr);
 }
