@@ -698,7 +698,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
     else if (Field.Name == "op")
       Field.Choices = Operations;
     else if (Field.Name == "type" && Title == "Tile")
-      Field.Choices = {"ground", "water"};
+      Field.Choices = {"ground", "water", "open"};
     else if (Field.Name == "kind" && Title == "Edge")
       Field.Choices = {"open", "solid", "barrier"};
     else if (Field.Name == "smoothness")
@@ -1187,12 +1187,14 @@ static void closeMapPerimeter(toml::table &Map,
   }
 }
 
-static void drawMapGrid(Canvas &Surface, MapViewport &Viewport,
-                        scene::HexCoordinate SelectedTile,
-                        const MapEdgeKey &SelectedLine, bool LineMode,
-                        const std::set<std::pair<int32_t, int32_t>> &Occupied,
-                        const std::set<std::pair<int32_t, int32_t>> &WaterTiles,
-                        const std::map<MapEdgeKey, MapLine> &Lines) {
+static void drawMapGrid(
+    Canvas &Surface, MapViewport &Viewport, scene::HexCoordinate SelectedTile,
+    const MapEdgeKey &SelectedLine, bool LineMode,
+    const std::set<std::pair<int32_t, int32_t>> &Occupied,
+    const std::set<std::pair<int32_t, int32_t>> &WaterTiles,
+    const std::set<std::pair<int32_t, int32_t>> &OpenTiles,
+    const std::set<std::pair<int32_t, int32_t>> &LowerOccupied,
+    const std::map<MapEdgeKey, MapLine> &Lines) {
   Viewport.Width = Surface.width() / 2;
   Viewport.Height = Surface.height() / 4;
   if (Viewport.Width <= 0 || Viewport.Height <= 0)
@@ -1215,13 +1217,28 @@ static void drawMapGrid(Canvas &Surface, MapViewport &Viewport,
       const auto Tile = mapTileAt({Left + X, Top + Y});
       const bool Present = Tile && Occupied.contains({Tile->Q, Tile->R});
       const bool Water = Tile && WaterTiles.contains({Tile->Q, Tile->R});
+      const bool Open = Tile && OpenTiles.contains({Tile->Q, Tile->R});
+      const bool Lower = Tile && LowerOccupied.contains({Tile->Q, Tile->R});
       const auto Background = Water     ? Color::RGB(20, 45, 90)
+                              : Open    ? Color::RGB(25, 80, 90)
                               : Present ? Color::RGB(20, 75, 35)
+                              : Lower   ? Color::RGB(45, 50, 40)
                                         : Color::RGB(75, 20, 20);
       Surface.DrawText(X * 2, Y * 4, " ", [&](Cell &Pixel) {
         Pixel.background_color = Background;
       });
     }
+  for (const auto &[Q, R] : OpenTiles) {
+    const auto Center =
+        Viewport.screenPoint({6LL * Q + 3LL * R, 3LL * R});
+    if (Center.first >= 0 && Center.first < Viewport.Width &&
+        Center.second >= 0 && Center.second < Viewport.Height)
+      Surface.DrawText(Center.first * 2, Center.second * 4, "O",
+                       [&](Cell &Pixel) {
+                         Pixel.foreground_color = Color::White;
+                         Pixel.bold = true;
+                       });
+  }
   std::set<MapEdgeKey> VisibleEdges;
   const auto FirstR =
       static_cast<int64_t>(std::floor(static_cast<double>(Top - 2) / 3));
@@ -1363,6 +1380,15 @@ static MapEditorResult editMapScene(const Project &Project,
   auto Map = [&]() -> toml::table & {
     return Session.Documents[DocumentIndex].Table;
   };
+  int ActiveLayer = 0;
+  auto ActiveMap = [&]() -> toml::table & {
+    if (ActiveLayer <= 0)
+      return Map();
+    auto *Layers = Map()["layers"].as_array();
+    if (!Layers || static_cast<size_t>(ActiveLayer - 1) >= Layers->size())
+      return Map();
+    return *Layers->get(static_cast<size_t>(ActiveLayer - 1))->as_table();
+  };
   size_t RegistrationIndex = 0;
   const auto *Registrations =
       Session.Documents.front().Table["maps"].as_array();
@@ -1388,6 +1414,8 @@ static MapEditorResult editMapScene(const Project &Project,
   std::map<MapVertex, std::vector<MapEdgeKey>> Junctions;
   std::set<std::pair<int32_t, int32_t>> Occupied;
   std::set<std::pair<int32_t, int32_t>> WaterTiles;
+  std::set<std::pair<int32_t, int32_t>> OpenTiles;
+  std::set<std::pair<int32_t, int32_t>> LowerOccupied;
   scene::HexCoordinate SelectedTile;
   MapEdgeKey SelectedLine;
   bool LineMode = false;
@@ -1408,12 +1436,31 @@ static MapEditorResult editMapScene(const Project &Project,
     Junctions.clear();
     Occupied.clear();
     WaterTiles.clear();
-    for (const auto &Cell : Source.Cells) {
+    OpenTiles.clear();
+    LowerOccupied.clear();
+    if (ActiveLayer > static_cast<int>(Source.Layers.size()))
+      ActiveLayer = static_cast<int>(Source.Layers.size());
+    const auto &LayerCells = ActiveLayer == 0
+                                 ? Source.Cells
+                                 : Source.Layers[ActiveLayer - 1].Cells;
+    const auto &LayerEdges = ActiveLayer == 0
+                                 ? Source.EdgeOverrides
+                                 : Source.Layers[ActiveLayer - 1].EdgeOverrides;
+    if (ActiveLayer > 0) {
+      const auto &PrevCells = ActiveLayer == 1
+                                  ? Source.Cells
+                                  : Source.Layers[ActiveLayer - 2].Cells;
+      for (const auto &Cell : PrevCells)
+        LowerOccupied.emplace(Cell.Coordinate.Q, Cell.Coordinate.R);
+    }
+    for (const auto &Cell : LayerCells) {
       Occupied.emplace(Cell.Coordinate.Q, Cell.Coordinate.R);
       if (Cell.Type == scene::HexTileType::Water)
         WaterTiles.emplace(Cell.Coordinate.Q, Cell.Coordinate.R);
+      else if (Cell.Type == scene::HexTileType::Open)
+        OpenTiles.emplace(Cell.Coordinate.Q, Cell.Coordinate.R);
     }
-    for (const auto &Cell : Source.Cells)
+    for (const auto &Cell : LayerCells)
       for (unsigned I = 0; I < 6; ++I) {
         const auto Side = static_cast<scene::HexSide>(I);
         const auto Edge = take(scene::canonicalEdge({Cell.Coordinate, Side}));
@@ -1428,7 +1475,7 @@ static MapEditorResult editMapScene(const Project &Project,
                         Occupied.contains({Other.Q, Other.R});
         Lines.insert_or_assign(mapEdgeKey(Edge), Line);
       }
-    for (const auto &Override : Source.EdgeOverrides) {
+    for (const auto &Override : LayerEdges) {
       const auto Edge = take(scene::canonicalEdge(Override.Edge));
       auto &Line = Lines.at(mapEdgeKey(Edge));
       Line.Kind = Override.Kind;
@@ -1449,17 +1496,18 @@ static MapEditorResult editMapScene(const Project &Project,
     const auto Selected = Lines.find(SelectedLine);
     if (LineMode && (Selected == Lines.end() || !Selected->second.Interior))
       LineMode = false;
-    if (!mapPerimeterOpenings(Map()).empty())
+    if (!mapPerimeterOpenings(ActiveMap()).empty())
       Session.Status =
           "Perimeter openings restored. Saving requires border conversion.";
   };
   auto EnsureBorders = [&] {
-    const auto Openings = mapPerimeterOpenings(Map());
+    const auto Openings = mapPerimeterOpenings(ActiveMap());
     if (Openings.empty())
       return true;
     std::ostringstream Details;
     for (const auto Index : Openings) {
-      const auto &Record = *Map()["edges"].as_array()->get(Index)->as_table();
+      const auto &Record =
+          *ActiveMap()["edges"].as_array()->get(Index)->as_table();
       const auto Edge = mapRecordEdge(Record);
       Details << Edge.Cell.Q << "," << Edge.Cell.R << " "
               << SideNames[static_cast<unsigned>(Edge.Side)] << " : "
@@ -1473,7 +1521,7 @@ static MapEditorResult editMapScene(const Project &Project,
             "Close these perimeter openings for this editor? Changes remain unsaved and undoable."))
       return false;
     Session.checkpoint();
-    closeMapPerimeter(Map(), Openings);
+    closeMapPerimeter(ActiveMap(), Openings);
     Refresh();
     Session.Status = "Perimeter walls converted. Save to keep changes.";
     return true;
@@ -1500,7 +1548,7 @@ static MapEditorResult editMapScene(const Project &Project,
   };
   auto CurrentEdge = [&]() -> toml::table * {
     const auto Edge = Lines.at(SelectedLine).Edge;
-    auto *Edges = Map()["edges"].as_array();
+    auto *Edges = ActiveMap()["edges"].as_array();
     if (!Edges)
       return nullptr;
     for (auto &Record : *Edges) {
@@ -1527,7 +1575,7 @@ static MapEditorResult editMapScene(const Project &Project,
     if (Current)
       *Current = std::move(Draft);
     else
-      records(Map(), "edges").push_back(std::move(Draft));
+      records(ActiveMap(), "edges").push_back(std::move(Draft));
   };
   auto EdgeDraft = [&] {
     if (const auto *Current = CurrentEdge())
@@ -1543,13 +1591,16 @@ static MapEditorResult editMapScene(const Project &Project,
     Action([&] {
       if (LineMode)
         fail("switch to Tile mode to remove a tile");
-      auto *Tile = findTile(Map(), SelectedTile.Q, SelectedTile.R);
+      auto *Tile = findTile(ActiveMap(), SelectedTile.Q, SelectedTile.R);
       if (!Tile)
         return;
-      if (Source.Cells.size() == 1)
-        fail("a scene requires at least one tile");
+      const size_t LayerCount = ActiveLayer == 0
+                                    ? Source.Cells.size()
+                                    : Source.Layers[ActiveLayer - 1].Cells.size();
+      if (LayerCount == 1)
+        fail("a layer requires at least one tile");
       for (const auto *Name : {"models", "markers", "cameras"})
-        for (const auto &Record : records(Map(), Name)) {
+        for (const auto &Record : records(ActiveMap(), Name)) {
           const auto *Cell = Record.at_path("cell").as_array();
           if (Cell && Cell->size() == 2 &&
               Cell->get(0)->value<int32_t>() == SelectedTile.Q &&
@@ -1557,13 +1608,13 @@ static MapEditorResult editMapScene(const Project &Project,
             fail("move or remove objects on the tile before deleting it");
         }
       Session.checkpoint();
-      auto &Tiles = records(Map(), "cells");
+      auto &Tiles = records(ActiveMap(), "cells");
       for (auto I = Tiles.begin(); I != Tiles.end(); ++I)
         if (I->as_table() == Tile) {
           Tiles.erase(I);
           break;
         }
-      auto &Edges = records(Map(), "edges");
+      auto &Edges = records(ActiveMap(), "edges");
       for (auto I = Edges.begin(); I != Edges.end();) {
         const auto *Cell = I->at_path("cell").as_array();
         const auto Name = I->at_path("side").value<std::string>().value_or("");
@@ -1573,16 +1624,16 @@ static MapEditorResult editMapScene(const Project &Project,
             Cell->get(1)->value<int32_t>().value_or(0)};
         const auto Other = take(scene::neighbour(
             Owner, static_cast<scene::HexSide>(Side - SideNames.begin())));
-        if (!findTile(Map(), Owner.Q, Owner.R) &&
-            !findTile(Map(), Other.Q, Other.R))
+        if (!findTile(ActiveMap(), Owner.Q, Owner.R) &&
+            !findTile(ActiveMap(), Other.Q, Other.R))
           I = Edges.erase(I);
         else
           ++I;
       }
-      const auto Openings = mapPerimeterOpenings(Map());
+      const auto Openings = mapPerimeterOpenings(ActiveMap());
       bool HasBarrier = false;
       for (const auto Index : Openings)
-        HasBarrier = HasBarrier || records(Map(), "edges")
+        HasBarrier = HasBarrier || records(ActiveMap(), "edges")
                                            .get(Index)
                                            ->at_path("kind")
                                            .value<std::string>() == "barrier";
@@ -1591,7 +1642,7 @@ static MapEditorResult editMapScene(const Project &Project,
               "Removing this tile exposes a barrier. Convert exposed barriers to perimeter walls?"))
         fail("tile removal cancelled; barrier retained");
       if (!Openings.empty())
-        closeMapPerimeter(Map(), Openings);
+        closeMapPerimeter(ActiveMap(), Openings);
     });
   };
   auto TileTitle = [&] {
@@ -1615,7 +1666,7 @@ static MapEditorResult editMapScene(const Project &Project,
           StoreEdge(std::move(Draft));
         }
       } else {
-        auto *Tile = findTile(Map(), SelectedTile.Q, SelectedTile.R);
+        auto *Tile = findTile(ActiveMap(), SelectedTile.Q, SelectedTile.R);
         if (!Tile)
           fail("select an occupied tile to edit its properties");
         auto Draft = *Tile;
@@ -1641,7 +1692,7 @@ static MapEditorResult editMapScene(const Project &Project,
   auto PlaceObject = [&](const std::string &Category, const std::string &Title,
                          scene::HexCoordinate Subtile) {
     Action([&] {
-      if (!findTile(Map(), SelectedTile.Q, SelectedTile.R))
+      if (!findTile(ActiveMap(), SelectedTile.Q, SelectedTile.R))
         fail("select an existing tile first");
       const auto *ExistingRecords = Map()[Category].as_array();
       const toml::array EmptyRecords;
@@ -1657,7 +1708,7 @@ static MapEditorResult editMapScene(const Project &Project,
                       {}))
         return;
       Session.checkpoint();
-      records(Map(), Category).push_back(std::move(Draft));
+      records(ActiveMap(), Category).push_back(std::move(Draft));
     });
   };
   auto ManageObjects = [&](bool SelectedTileOnly) {
@@ -1670,19 +1721,19 @@ static MapEditorResult editMapScene(const Project &Project,
         const std::array<std::string, 3> Categories{"models", "markers",
                                                     "cameras"};
         const auto &Name = Categories[Category];
-        const auto *Entries = Map()[Name].as_array();
+        const auto *Entries = ActiveMap()[Name].as_array();
         auto Draft = Entries ? *Entries : toml::array{};
-        editArray(Draft, Name, Session, {}, &Map());
+        editArray(Draft, Name, Session, {}, &ActiveMap());
         if ((Entries && Draft == *Entries) || (!Entries && Draft.empty()))
           return;
         Session.checkpoint();
-        records(Map(), Name) = std::move(Draft);
+        records(ActiveMap(), Name) = std::move(Draft);
         return;
       }
       std::vector<std::string> Labels;
       std::vector<std::pair<std::string, size_t>> Objects;
       for (const auto *Category : {"models", "markers", "cameras"}) {
-        const auto *Entries = Map()[Category].as_array();
+        const auto *Entries = ActiveMap()[Category].as_array();
         if (!Entries)
           continue;
         for (size_t Index = 0; Index < Entries->size(); ++Index) {
@@ -1714,7 +1765,7 @@ static MapEditorResult editMapScene(const Project &Project,
       if (Operation < 0 || Operation == 2)
         return;
       const auto &[Category, Index] = Objects[Selected];
-      auto &Entries = records(Map(), Category);
+      auto &Entries = records(ActiveMap(), Category);
       if (Operation == 0) {
         auto Draft = *Entries.get(Index)->as_table();
         if (!editRecord(Draft, Labels[Selected] + " | " + TileTitle(), Session,
@@ -1900,7 +1951,7 @@ static MapEditorResult editMapScene(const Project &Project,
       else
         Action([&] {
           Session.checkpoint();
-          records(Map(), "cells")
+          records(ActiveMap(), "cells")
               .push_back(toml::table{{"q", SelectedTile.Q},
                                      {"r", SelectedTile.R},
                                      {"type", "ground"},
@@ -2096,9 +2147,12 @@ static MapEditorResult editMapScene(const Project &Project,
                                        "Save and preview",
                                        "All scene objects",
                                        "Scene settings",
+                                       "Add upper layer",
                                        "Validate map",
                                        "Switch scene",
                                        "Close editor"};
+      if (ActiveLayer > 0)
+        Choices.insert(Choices.begin() + 7, "Remove current layer");
       if (LineMode)
         Choices.insert(Choices.begin(), "Selected edge settings");
       Choice = select("Map menu", Choices);
@@ -2126,12 +2180,45 @@ static MapEditorResult editMapScene(const Project &Project,
       SceneSettings();
     else if (Choice == 6)
       Action([&] {
-        showText("Map validation", validateDraft(Session, DocumentIndex, {}));
+        const float PrevElev =
+            Source.Layers.empty() ? 0.0f : Source.Layers.back().Elevation;
+        const float PrevWall = Source.Layers.empty()
+                                   ? Source.Defaults.WallHeight
+                                   : Source.Layers.back().WallHeight.value_or(
+                                         Source.Defaults.WallHeight);
+        toml::table NewLayer{
+            {"elevation", static_cast<double>(PrevElev + PrevWall + 0.2f)},
+            {"cells",
+             toml::array{toml::table{{"q", SelectedTile.Q},
+                                     {"r", SelectedTile.R},
+                                     {"type", "ground"},
+                                     {"height", 0.0}}}}};
+        Session.checkpoint();
+        records(Map(), "layers").push_back(std::move(NewLayer));
+        ActiveLayer = static_cast<int>(records(Map(), "layers").size());
       });
-    else if (Choice == 7)
-      Leave(MapEditorResult::SelectScene);
-    else if (Choice == 8)
-      Leave(MapEditorResult::Close);
+    else if (ActiveLayer > 0 && Choice == 7)
+      Action([&] {
+        if (!confirm("Remove layer " + std::to_string(ActiveLayer) + "?"))
+          return;
+        Session.checkpoint();
+        auto &Layers = records(Map(), "layers");
+        Layers.erase(Layers.begin() + (ActiveLayer - 1));
+        if (Layers.empty())
+          Map().erase("layers");
+        --ActiveLayer;
+      });
+    else {
+      const int Adjusted = ActiveLayer > 0 ? Choice - 1 : Choice;
+      if (Adjusted == 7)
+        Action([&] {
+          showText("Map validation", validateDraft(Session, DocumentIndex, {}));
+        });
+      else if (Adjusted == 8)
+        Leave(MapEditorResult::SelectScene);
+      else if (Adjusted == 9)
+        Leave(MapEditorResult::Close);
+    }
   };
   Refresh();
   if (!EnsureBorders())
@@ -2148,13 +2235,18 @@ static MapEditorResult editMapScene(const Project &Project,
         Preview.reset();
       }
     }
+    const float LayerElevation =
+        ActiveLayer == 0 ? 0.0f : Source.Layers[ActiveLayer - 1].Elevation;
     return vbox(
-        {text("TEngine Map Editor - " + SceneID() +
+        {text("TEngine Map Editor - " + SceneID() + " | Layer " +
+              std::to_string(ActiveLayer) + "/" +
+              std::to_string(Source.Layers.size()) + " (Elev " +
+              std::to_string(LayerElevation) + "m)" +
               (Session.dirty() ? " [Modified]" : "")) |
              bold,
          canvas([&](Canvas &Surface) {
            drawMapGrid(Surface, Viewport, SelectedTile, SelectedLine, LineMode,
-                       Occupied, WaterTiles, Lines);
+                       Occupied, WaterTiles, OpenTiles, LowerOccupied, Lines);
          }) | flex |
              border,
          text([&] {
@@ -2174,9 +2266,9 @@ static MapEditorResult editMapScene(const Project &Project,
              const auto Other =
                  scene::neighbour(Line.Edge.Cell, Line.Edge.Side);
              const auto *A =
-                 findTile(Map(), Line.Edge.Cell.Q, Line.Edge.Cell.R);
+                 findTile(ActiveMap(), Line.Edge.Cell.Q, Line.Edge.Cell.R);
              const auto *B =
-                 Other ? findTile(Map(), Other->Q, Other->R) : nullptr;
+                 Other ? findTile(ActiveMap(), Other->Q, Other->R) : nullptr;
              if (A && B) {
                if ((*A)["type"].value<std::string>().value_or("ground") ==
                        "water" ||
@@ -2193,18 +2285,24 @@ static MapEditorResult editMapScene(const Project &Project,
            } else {
              Text << "TILE | " << SelectedTile.Q << "," << SelectedTile.R;
              if (const auto *Tile =
-                     findTile(Map(), SelectedTile.Q, SelectedTile.R))
+                     findTile(ActiveMap(), SelectedTile.Q, SelectedTile.R))
                Text << " | "
                     << (*Tile)["type"].value<std::string>().value_or("ground")
                     << " | Height "
                     << (*Tile)["height"].value<double>().value_or(0);
              else
                Text << " | Empty coordinate";
+              if (ActiveLayer > 0)
+                Text << " | Overlap below: "
+                     << (LowerOccupied.contains(
+                             {SelectedTile.Q, SelectedTile.R})
+                             ? "Yes"
+                             : "No");
            }
            return Text.str();
          }()),
          paragraph(Session.Status) | size(HEIGHT, LESS_THAN, 2),
-         text("Arrows/hjkl: Move  Tab: Tile/Line  Esc: Menu"),
+         text("Arrows/hjkl: Move  Tab: Tile/Line  PgUp/PgDn: Layer  Esc: Menu"),
          text(LineMode
                   ? (Lines.at(SelectedLine).Kind == scene::HexBoundaryKind::Open
                          ? "Enter: Add wall"
@@ -2255,7 +2353,23 @@ static MapEditorResult editMapScene(const Project &Project,
       }
     } else if (Event == Event::Return)
       Enter();
-    else {
+    else if (Event == Event::Character('[') || Event == Event::PageDown) {
+      if (ActiveLayer > 0) {
+        --ActiveLayer;
+        LineMode = false;
+        Refresh();
+      } else {
+        Session.Status = "Already on base layer (Layer 0).";
+      }
+    } else if (Event == Event::Character(']') || Event == Event::PageUp) {
+      if (ActiveLayer < static_cast<int>(Source.Layers.size())) {
+        ++ActiveLayer;
+        LineMode = false;
+        Refresh();
+      } else {
+        Session.Status = "No higher layer (Esc -> Add upper layer).";
+      }
+    } else {
       int X = 0;
       int Y = 0;
       if (Event == Event::ArrowLeft || Event == Event::Character('h'))

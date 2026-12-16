@@ -314,79 +314,116 @@ Error validate(const HexMapSource &Source) {
   if (!Materials.contains(Source.Defaults.FloorMaterial) ||
       !Materials.contains(Source.Defaults.WallMaterial))
     return makeError("tengine: undefined default map material");
-  std::set<std::pair<int32_t, int32_t>> Cells;
-  for (const auto &Cell : Source.Cells) {
-    if (!std::isfinite(Cell.Height) ||
-        !std::isfinite(Source.Layout.Origin.Y + Cell.Height) ||
-        (Cell.Type != HexTileType::Ground && Cell.Type != HexTileType::Water))
-      return makeError("tengine: invalid tile type or height");
-    if (!Cells.insert(key(Cell.Coordinate)).second ||
-        (Cell.FloorMaterial && !Materials.contains(*Cell.FloorMaterial)))
-      return makeError("tengine: duplicate cell or undefined floor material");
-    if (auto Position = tileToWorld(Source.Layout, {Cell.Coordinate, {}});
-        !Position)
-      return Position.takeError();
-  }
-  std::set<std::tuple<int32_t, int32_t, HexSide>> Edges;
   std::set<std::string> ObjectIDs;
-  for (const auto &Edge : Source.EdgeOverrides) {
-    if (auto Failure = boundary(Edge))
-      return Failure;
-    auto Canonical = canonicalEdge(Edge.Edge);
-    auto Other = neighbour(Edge.Edge.Cell, Edge.Edge.Side);
-    if (!Canonical || !Other || !Edges.insert(key(*Canonical)).second ||
-        (!Cells.contains(key(Edge.Edge.Cell)) &&
-         !Cells.contains(key(*Other))) ||
-        (Edge.Material && !Materials.contains(*Edge.Material)))
-      return makeError("tengine: duplicate, unrelated or invalid map boundary");
-    if (Edge.Kind == HexBoundaryKind::Barrier &&
-        !ObjectIDs.insert(Edge.BarrierID).second)
-      return makeError("tengine: duplicate barrier ID");
-  }
-  for (const auto &Model : Source.Models) {
-    auto Transform = worldTransform(Source.Layout, Model.Pose);
-    if (Model.ID.empty() || Model.ID.starts_with("@engine/") ||
-        !ObjectIDs.insert(Model.ID).second || Model.Model.empty() ||
-        !Cells.contains(key(Model.Pose.Position.Cell)) || !Transform ||
-        Model.Pose.Scale.X == 0 || Model.Pose.Scale.Y == 0 ||
-        Model.Pose.Scale.Z == 0)
-      return makeError("tengine: invalid model placement");
-    if (Model.Collision.Mode != MapModelCollision::None &&
-        Model.Collision.Mode != MapModelCollision::Box &&
-        Model.Collision.Mode != MapModelCollision::ModelMesh)
-      return makeError("tengine: invalid model collision mode");
-    if (Model.Collision.Mode == MapModelCollision::Box) {
-      if (auto Failure =
-              collider({Model.Collision.BoxLocalPose,
-                        physics::Box{Model.Collision.BoxHalfExtents}}))
+  std::set<std::string> Markers;
+  std::set<std::string> Cameras;
+  auto ValidateLayer =
+      [&](float Elevation, const std::vector<HexCell> &LayerCells,
+          const std::vector<HexBoundary> &LayerEdges,
+          const std::vector<HexModelPlacement> &LayerModels,
+          const std::vector<HexMarker> &LayerMarkers,
+          const std::vector<HexCameraMarker> &LayerCameras,
+          float &MaxHeight) -> Error {
+    std::set<std::pair<int32_t, int32_t>> Cells;
+    MaxHeight = -std::numeric_limits<float>::infinity();
+    for (const auto &Cell : LayerCells) {
+      if (!std::isfinite(Cell.Height) ||
+          !std::isfinite(Source.Layout.Origin.Y + Elevation + Cell.Height) ||
+          (Cell.Type != HexTileType::Ground &&
+           Cell.Type != HexTileType::Water && Cell.Type != HexTileType::Open))
+        return makeError("tengine: invalid tile type or height");
+      if (!Cells.insert(key(Cell.Coordinate)).second ||
+          (Cell.FloorMaterial && !Materials.contains(*Cell.FloorMaterial)))
+        return makeError("tengine: duplicate cell or undefined floor material");
+      if (auto Position = tileToWorld(Source.Layout, {Cell.Coordinate, {}});
+          !Position)
+        return Position.takeError();
+      MaxHeight = std::max(MaxHeight, Elevation + Cell.Height);
+    }
+    std::set<std::tuple<int32_t, int32_t, HexSide>> Edges;
+    for (const auto &Edge : LayerEdges) {
+      if (auto Failure = boundary(Edge))
+        return Failure;
+      auto Canonical = canonicalEdge(Edge.Edge);
+      auto Other = neighbour(Edge.Edge.Cell, Edge.Edge.Side);
+      if (!Canonical || !Other || !Edges.insert(key(*Canonical)).second ||
+          (!Cells.contains(key(Edge.Edge.Cell)) &&
+           !Cells.contains(key(*Other))) ||
+          (Edge.Material && !Materials.contains(*Edge.Material)))
+        return makeError(
+            "tengine: duplicate, unrelated or invalid map boundary");
+      if (Edge.Kind == HexBoundaryKind::Barrier &&
+          !ObjectIDs.insert(Edge.BarrierID).second)
+        return makeError("tengine: duplicate barrier ID");
+    }
+    for (const auto &Model : LayerModels) {
+      auto Transform = worldTransform(Source.Layout, Model.Pose);
+      if (Model.ID.empty() || Model.ID.starts_with("@engine/") ||
+          !ObjectIDs.insert(Model.ID).second || Model.Model.empty() ||
+          !Cells.contains(key(Model.Pose.Position.Cell)) || !Transform ||
+          Model.Pose.Scale.X == 0 || Model.Pose.Scale.Y == 0 ||
+          Model.Pose.Scale.Z == 0)
+        return makeError("tengine: invalid model placement");
+      if (Model.Collision.Mode != MapModelCollision::None &&
+          Model.Collision.Mode != MapModelCollision::Box &&
+          Model.Collision.Mode != MapModelCollision::ModelMesh)
+        return makeError("tengine: invalid model collision mode");
+      if (Model.Collision.Mode == MapModelCollision::Box) {
+        if (auto Failure =
+                collider({Model.Collision.BoxLocalPose,
+                          physics::Box{Model.Collision.BoxHalfExtents}}))
+          return Failure;
+      }
+    }
+    for (const auto &Marker : LayerMarkers) {
+      if (Marker.ID.empty() || !Markers.insert(Marker.ID).second ||
+          !Cells.contains(key(Marker.Position.Cell)))
+        return makeError("tengine: invalid or duplicate marker");
+      auto Position = tileToWorld(Source.Layout, Marker.Position);
+      if (!Position)
+        return Position.takeError();
+      if (auto Failure = pose({*Position, Marker.Rotation}))
         return Failure;
     }
-  }
-  std::set<std::string> Markers;
-  for (const auto &Marker : Source.Markers) {
-    if (Marker.ID.empty() || !Markers.insert(Marker.ID).second ||
-        !Cells.contains(key(Marker.Position.Cell)))
-      return makeError("tengine: invalid or duplicate marker");
-    auto Position = tileToWorld(Source.Layout, Marker.Position);
-    if (!Position)
-      return Position.takeError();
-    if (auto Failure = pose({*Position, Marker.Rotation}))
-      return Failure;
-  }
-  std::set<std::string> Cameras;
-  for (const auto &Marker : Source.Cameras) {
-    if (Marker.ID.empty() || !Cameras.insert(Marker.ID).second ||
-        !Cells.contains(key(Marker.Position.Cell)))
-      return makeError("tengine: invalid or duplicate camera marker");
-    auto Position = tileToWorld(Source.Layout, Marker.Position);
-    if (!Position)
-      return Position.takeError();
-    camera::Camera Camera;
+    for (const auto &Marker : LayerCameras) {
+      if (Marker.ID.empty() || !Cameras.insert(Marker.ID).second ||
+          !Cells.contains(key(Marker.Position.Cell)))
+        return makeError("tengine: invalid or duplicate camera marker");
+      auto Position = tileToWorld(Source.Layout, Marker.Position);
+      if (!Position)
+        return Position.takeError();
+      camera::Camera Camera;
+      if (auto Failure = Camera.setView(
+              camera::CustomView{*Position, Marker.Rotation, {}}))
+        return Failure;
+      if (auto Failure = Camera.setProjection(Marker.Projection))
+        return Failure;
+    }
+    return Error::success();
+  };
+
+  float PrevMaxHeight = 0;
+  if (auto Failure = ValidateLayer(0.0f, Source.Cells, Source.EdgeOverrides,
+                                   Source.Models, Source.Markers,
+                                   Source.Cameras, PrevMaxHeight))
+    return Failure;
+  constexpr float FloorThickness = 0.2f;
+  for (const auto &Layer : Source.Layers) {
+    if (Layer.Cells.empty() || !std::isfinite(Layer.Elevation))
+      return makeError("tengine: stacked layer requires cells and finite elevation");
+    if (Layer.WallHeight &&
+        (!std::isfinite(*Layer.WallHeight) || *Layer.WallHeight <= 0))
+      return makeError("tengine: invalid stacked layer wall height");
+    if (Layer.Elevation <= PrevMaxHeight + FloorThickness)
+      return makeError(
+          "tengine: upper layer elevation must clear lower layer terrain");
+    float LayerMaxHeight = 0;
     if (auto Failure =
-            Camera.setView(camera::CustomView{*Position, Marker.Rotation, {}}))
+            ValidateLayer(Layer.Elevation, Layer.Cells, Layer.EdgeOverrides,
+                          Layer.Models, Layer.Markers, Layer.Cameras,
+                          LayerMaxHeight))
       return Failure;
-    if (auto Failure = Camera.setProjection(Marker.Projection))
-      return Failure;
+    PrevMaxHeight = LayerMaxHeight;
   }
   if (Source.DefaultCameraID && !Cameras.contains(*Source.DefaultCameraID))
     return makeError("tengine: default camera marker does not exist");

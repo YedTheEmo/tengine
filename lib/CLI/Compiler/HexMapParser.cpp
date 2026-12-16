@@ -224,7 +224,7 @@ struct Parser {
 
   scene::HexMapSource read(const toml::table &Root) const {
     keys(Root, {"id", "default_camera", "layout", "defaults", "materials",
-                "cells", "edges", "models", "markers", "cameras"});
+                "cells", "edges", "models", "markers", "cameras", "layers"});
     scene::HexMapSource Result;
     Result.ID = text(Root, "id", {}, true);
     if (Root.contains("default_camera"))
@@ -254,92 +254,118 @@ struct Parser {
       Value.Sampling = sampling(Table);
       Result.Materials.push_back(std::move(Value));
     });
-    records(Root, "cells", [&](const toml::table &Table) {
-      keys(Table, {"q", "r", "floor_material", "type", "height"});
-      scene::HexCell Value;
-      Value.Coordinate = {integer(Table.get("q"), Table),
-                          integer(Table.get("r"), Table)};
-      if (Table.contains("floor_material"))
-        Value.FloorMaterial = text(Table, "floor_material");
-      const auto Type = text(Table, "type", "ground");
-      if (Type == "water")
-        Value.Type = scene::HexTileType::Water;
-      else if (Type != "ground")
-        fail(Table.get("type"), "Unknown tile type");
-      Value.Height = number(Table, "height", 0);
-      Result.Cells.push_back(Value);
-    });
-    records(Root, "edges", [&](const toml::table &Table) {
-      keys(Table, {"cell", "side", "kind", "material", "height", "thickness",
-                   "barrier_id", "initially_open", "smoothness"});
-      scene::HexBoundary Value;
-      Value.Edge.Cell = cell(Table);
-      const auto Side = text(Table, "side", {}, true);
-      const std::array<std::string_view, 6> Names{"east",       "north_east",
-                                                  "north_west", "west",
-                                                  "south_west", "south_east"};
-      const auto *const Found = std::find(Names.begin(), Names.end(), Side);
-      if (Found == Names.end())
-        fail(Table.get("side"), "Unknown hex side");
-      Value.Edge.Side = static_cast<scene::HexSide>(Found - Names.begin());
-      const auto Kind = text(Table, "kind", "solid");
-      if (Kind == "solid")
-        Value.Kind = scene::HexBoundaryKind::Solid;
-      else if (Kind == "open")
-        Value.Kind = scene::HexBoundaryKind::Open;
-      else if (Kind == "barrier")
-        Value.Kind = scene::HexBoundaryKind::Barrier;
-      else
-        fail(Table.get("kind"), "Unknown boundary kind");
-      if (Table.contains("material"))
-        Value.Material = text(Table, "material");
-      if (Table.contains("height"))
-        Value.Height = number(Table, "height", 0);
-      if (Table.contains("thickness"))
-        Value.Thickness = number(Table, "thickness", 0);
-      Value.BarrierID = text(Table, "barrier_id");
-      Value.InitiallyOpen = boolean(Table, "initially_open", false);
-      const auto Smoothness = text(Table, "smoothness", "straight");
-      if (Smoothness == "curved")
-        Value.Smoothness = scene::HexSmoothness::Curved;
-      else if (Smoothness != "straight")
-        fail(Table.get("smoothness"), "Unknown edge smoothness");
-      Result.EdgeOverrides.push_back(Value);
-    });
-    records(Root, "models", [&](const toml::table &Table) {
-      keys(Table, {"id", "model", "cell", "offset", "rotation_degrees", "scale",
-                   "collision"});
-      scene::HexModelPlacement Value;
-      Value.ID = text(Table, "id", {}, true);
-      Value.Model = path(Table, "model");
-      Value.Pose = {position(Table), rotation(Table),
-                    vector(Table, "scale", {1, 1, 1})};
-      if (const auto *Collision = table(Table, "collision")) {
-        keys(*Collision,
-             {"mode", "half_extents", "offset", "rotation_degrees"});
-        const auto Mode = text(*Collision, "mode", "none");
-        if (Mode == "box")
-          Value.Collision.Mode = scene::MapModelCollision::Box;
-        else if (Mode == "model_mesh")
-          Value.Collision.Mode = scene::MapModelCollision::ModelMesh;
-        else if (Mode != "none")
-          fail(Collision->get("mode"), "Unknown model collision mode");
-        Value.Collision.BoxHalfExtents =
-            vector(*Collision, "half_extents", {.5f, .5f, .5f});
-        Value.Collision.BoxLocalPose = {vector(*Collision, "offset"),
-                                        rotation(*Collision)};
-      }
-      Result.Models.push_back(std::move(Value));
-    });
-    records(Root, "markers", [&](const toml::table &Table) {
-      keys(Table, {"id", "cell", "offset", "rotation_degrees"});
-      Result.Markers.push_back(
-          {text(Table, "id", {}, true), position(Table), rotation(Table)});
-    });
-    records(Root, "cameras", [&](const toml::table &Table) {
-      keys(Table, {"id", "cell", "offset", "rotation_degrees", "projection"});
-      Result.Cameras.push_back({text(Table, "id", {}, true), position(Table),
-                                rotation(Table), projection(Table)});
+    auto ReadLayerContent =
+        [&](const toml::table &Container, std::vector<scene::HexCell> &Cells,
+            std::vector<scene::HexBoundary> &Edges,
+            std::vector<scene::HexModelPlacement> &Models,
+            std::vector<scene::HexMarker> &Markers,
+            std::vector<scene::HexCameraMarker> &Cameras) {
+          records(Container, "cells", [&](const toml::table &Table) {
+            keys(Table, {"q", "r", "floor_material", "type", "height"});
+            scene::HexCell Value;
+            Value.Coordinate = {integer(Table.get("q"), Table),
+                                integer(Table.get("r"), Table)};
+            if (Table.contains("floor_material"))
+              Value.FloorMaterial = text(Table, "floor_material");
+            const auto Type = text(Table, "type", "ground");
+            if (Type == "water")
+              Value.Type = scene::HexTileType::Water;
+            else if (Type == "open")
+              Value.Type = scene::HexTileType::Open;
+            else if (Type != "ground")
+              fail(Table.get("type"), "Unknown tile type");
+            Value.Height = number(Table, "height", 0);
+            Cells.push_back(Value);
+          });
+          records(Container, "edges", [&](const toml::table &Table) {
+            keys(Table,
+                 {"cell", "side", "kind", "material", "height", "thickness",
+                  "barrier_id", "initially_open", "smoothness"});
+            scene::HexBoundary Value;
+            Value.Edge.Cell = cell(Table);
+            const auto Side = text(Table, "side", {}, true);
+            const std::array<std::string_view, 6> Names{
+                "east",       "north_east", "north_west",
+                "west",       "south_west", "south_east"};
+            const auto *const Found =
+                std::find(Names.begin(), Names.end(), Side);
+            if (Found == Names.end())
+              fail(Table.get("side"), "Unknown hex side");
+            Value.Edge.Side =
+                static_cast<scene::HexSide>(Found - Names.begin());
+            const auto Kind = text(Table, "kind", "solid");
+            if (Kind == "solid")
+              Value.Kind = scene::HexBoundaryKind::Solid;
+            else if (Kind == "open")
+              Value.Kind = scene::HexBoundaryKind::Open;
+            else if (Kind == "barrier")
+              Value.Kind = scene::HexBoundaryKind::Barrier;
+            else
+              fail(Table.get("kind"), "Unknown boundary kind");
+            if (Table.contains("material"))
+              Value.Material = text(Table, "material");
+            if (Table.contains("height"))
+              Value.Height = number(Table, "height", 0);
+            if (Table.contains("thickness"))
+              Value.Thickness = number(Table, "thickness", 0);
+            Value.BarrierID = text(Table, "barrier_id");
+            Value.InitiallyOpen = boolean(Table, "initially_open", false);
+            const auto Smoothness = text(Table, "smoothness", "straight");
+            if (Smoothness == "curved")
+              Value.Smoothness = scene::HexSmoothness::Curved;
+            else if (Smoothness != "straight")
+              fail(Table.get("smoothness"), "Unknown edge smoothness");
+            Edges.push_back(Value);
+          });
+          records(Container, "models", [&](const toml::table &Table) {
+            keys(Table, {"id", "model", "cell", "offset", "rotation_degrees",
+                         "scale", "collision"});
+            scene::HexModelPlacement Value;
+            Value.ID = text(Table, "id", {}, true);
+            Value.Model = path(Table, "model");
+            Value.Pose = {position(Table), rotation(Table),
+                          vector(Table, "scale", {1, 1, 1})};
+            if (const auto *Collision = table(Table, "collision")) {
+              keys(*Collision,
+                   {"mode", "half_extents", "offset", "rotation_degrees"});
+              const auto Mode = text(*Collision, "mode", "none");
+              if (Mode == "box")
+                Value.Collision.Mode = scene::MapModelCollision::Box;
+              else if (Mode == "model_mesh")
+                Value.Collision.Mode = scene::MapModelCollision::ModelMesh;
+              else if (Mode != "none")
+                fail(Collision->get("mode"), "Unknown model collision mode");
+              Value.Collision.BoxHalfExtents =
+                  vector(*Collision, "half_extents", {.5f, .5f, .5f});
+              Value.Collision.BoxLocalPose = {vector(*Collision, "offset"),
+                                              rotation(*Collision)};
+            }
+            Models.push_back(std::move(Value));
+          });
+          records(Container, "markers", [&](const toml::table &Table) {
+            keys(Table, {"id", "cell", "offset", "rotation_degrees"});
+            Markers.push_back({text(Table, "id", {}, true), position(Table),
+                               rotation(Table)});
+          });
+          records(Container, "cameras", [&](const toml::table &Table) {
+            keys(Table,
+                 {"id", "cell", "offset", "rotation_degrees", "projection"});
+            Cameras.push_back({text(Table, "id", {}, true), position(Table),
+                               rotation(Table), projection(Table)});
+          });
+        };
+    ReadLayerContent(Root, Result.Cells, Result.EdgeOverrides, Result.Models,
+                     Result.Markers, Result.Cameras);
+    records(Root, "layers", [&](const toml::table &Table) {
+      keys(Table, {"elevation", "wall_height", "cells", "edges", "models",
+                   "markers", "cameras"});
+      scene::HexMapLayer Layer;
+      Layer.Elevation = number(Table, "elevation", 4.0f);
+      if (Table.contains("wall_height"))
+        Layer.WallHeight = number(Table, "wall_height", 3.0f);
+      ReadLayerContent(Table, Layer.Cells, Layer.EdgeOverrides, Layer.Models,
+                       Layer.Markers, Layer.Cameras);
+      Result.Layers.push_back(std::move(Layer));
     });
     if (auto Failure = scene::validate(Result))
       fail(&Root, Failure.toString());

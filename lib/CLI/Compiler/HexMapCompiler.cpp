@@ -168,6 +168,8 @@ struct Baker {
   physics::TriangleMesh StaticCollision;
   std::map<CellKey, const HexCell *> Cells;
   std::map<EdgeKey, const HexBoundary *> Edges;
+  std::vector<HexCell> ActiveCells;
+  std::vector<HexBoundary> ActiveBoundaries;
 
   struct Corner {
     math::Vector3 Position;
@@ -198,16 +200,20 @@ struct Baker {
     return Edges.at(key(Edge))->Smoothness == HexSmoothness::Curved;
   }
 
-  void terrainCorners() {
+  void terrainCorners(const std::vector<HexCell> &LayerCells,
+                      const std::vector<HexBoundary> &LayerBoundaries) {
+    Cells.clear();
+    Edges.clear();
+    Corners.clear();
     std::map<std::pair<int64_t, int64_t>, std::vector<const HexCell *>> Groups;
-    for (const auto &Cell : Map.Map.Cells) {
+    for (const auto &Cell : LayerCells) {
       Cells.emplace(key(Cell.Coordinate), &Cell);
       for (unsigned I = 0; I < 6; ++I)
         Groups[cornerKey(Cell.Coordinate, I)].push_back(&Cell);
     }
-    for (const auto &Edge : Map.Map.Boundaries)
+    for (const auto &Edge : LayerBoundaries)
       Edges.emplace(key(Edge.Edge), &Edge);
-    for (const auto &Cell : Map.Map.Cells) {
+    for (const auto &Cell : LayerCells) {
       for (unsigned I = 0; I < 6; ++I) {
         const auto Vertex = cornerKey(Cell.Coordinate, I);
         const auto &Incident = Groups.at(Vertex);
@@ -268,8 +274,8 @@ struct Baker {
 
   assets::MeshData terrain(const HexCell &Cell) const {
     assets::MeshData Mesh;
-    auto Center = take(tileToWorld(Map.Map, {Cell.Coordinate, {}})) -
-                  Source.Layout.Origin;
+    auto Center = take(tileToWorld(Source.Layout, {Cell.Coordinate, {}})) -
+                  Source.Layout.Origin + math::Vector3{0, Cell.Height, 0};
     for (unsigned I = 0; I < 6; ++I) {
       const auto Edge = edgeProfile(Cell, static_cast<HexSide>(I));
       for (unsigned Half = 0; Half < 2; ++Half) {
@@ -303,7 +309,8 @@ struct Baker {
           makeError("tengine: placement references missing tile")};
     const auto Mesh = terrain(*Found->second);
     const auto Center =
-        take(tileToWorld(Map.Map, {Position.Cell, {}})) - Source.Layout.Origin;
+        take(tileToWorld(Source.Layout, {Position.Cell, {}})) -
+        Source.Layout.Origin;
     const double X = double(Center.X) + Position.LocalOffset.X;
     const double Z = double(Center.Z) + Position.LocalOffset.Z;
     for (size_t Index = 0; Index < Mesh.Indices.size(); Index += 3) {
@@ -329,7 +336,12 @@ struct Baker {
   }
 
   math::Vector3 placementPosition(const HexPosition &Position) const {
-    auto WorldPosition = take(tileToWorld(Map.Map, Position));
+    auto WorldPosition = take(tileToWorld(Source.Layout, Position));
+    const auto Found = Cells.find(key(Position.Cell));
+    if (Found == Cells.end())
+      throw BuildFailure{
+          makeError("tengine: placement references missing tile")};
+    WorldPosition.Y += Found->second->Height;
     const auto Height = surfaceHeight(Position);
     if (Height)
       WorldPosition.Y =
@@ -339,7 +351,36 @@ struct Baker {
     return WorldPosition;
   }
 
-  assets::MeshData boundaryMesh(const HexBoundary &Boundary, bool Wall) const {
+  assets::MeshData terrainUnderslab(const HexCell &Cell, float Thickness) const {
+    assets::MeshData Mesh;
+    const auto &Points = Corners.at(key(Cell.Coordinate));
+    const math::Vector3 Center =
+        take(tileToWorld(Source.Layout, {Cell.Coordinate, {}})) -
+        Source.Layout.Origin + math::Vector3{0, Cell.Height - Thickness, 0};
+    for (unsigned I = 0; I < 6; ++I) {
+      const unsigned Next = (I + 1) % 6;
+      const math::Vector3 A =
+          Points[I].Position - math::Vector3{0, Thickness, 0};
+      const math::Vector3 B =
+          Points[Next].Position - math::Vector3{0, Thickness, 0};
+      triangle(Mesh, Center, B, A, {0, -1, 0});
+      const auto Side = static_cast<HexSide>((11 - I) % 6);
+      const auto *Other = adjacent(Cell.Coordinate, Side);
+      if (!Other || Other->Type == HexTileType::Open) {
+        const auto TopA = Points[I].Position;
+        const auto TopB = Points[Next].Position;
+        const auto Facing =
+            take(math::normalized(math::cross(TopB - TopA, B - TopA)));
+        triangle(Mesh, TopA, TopB, B, Facing);
+        triangle(Mesh, TopA, B, A, Facing);
+      }
+    }
+    return Mesh;
+  }
+
+  assets::MeshData boundaryMesh(const HexBoundary &Boundary, bool Wall,
+                                float DefaultWallHeight,
+                                std::optional<float> CeilingCapY) const {
     assets::MeshData Mesh;
     const auto OtherCoordinate =
         take(neighbour(Boundary.Edge.Cell, Boundary.Edge.Side));
@@ -365,7 +406,7 @@ struct Baker {
     const float HalfThickness =
         Boundary.Thickness.value_or(Source.Defaults.WallThickness) * .5f;
     const float WallHeight =
-        Boundary.Height.value_or(Source.Defaults.WallHeight);
+        Boundary.Height.value_or(DefaultWallHeight);
     for (unsigned I = 0; I < 2; ++I) {
       auto BottomA = Profile[I].Position;
       auto BottomB = Profile[I + 1].Position;
@@ -382,6 +423,12 @@ struct Baker {
       BottomB.Y = std::min(BottomB.Y, TopB.Y);
       TopA.Y = std::max(Profile[I].Position.Y, TopA.Y) + WallHeight;
       TopB.Y = std::max(Profile[I + 1].Position.Y, TopB.Y) + WallHeight;
+      if (CeilingCapY && !Boundary.Height) {
+        TopA.Y = std::min(TopA.Y, *CeilingCapY);
+        TopB.Y = std::min(TopB.Y, *CeilingCapY);
+        if (TopA.Y <= BottomA.Y && TopB.Y <= BottomB.Y)
+          continue;
+      }
       const std::array<math::Vector3, 8> Points{
           BottomA + Normal * HalfThickness, BottomA - Normal * HalfThickness,
           BottomB - Normal * HalfThickness, BottomB + Normal * HalfThickness,
@@ -424,12 +471,14 @@ struct Baker {
     }
   }
 
-  void boundaries() {
+  static std::vector<HexBoundary>
+  buildBoundaries(const std::vector<HexCell> &LayerCells,
+                  const std::vector<HexBoundary> &Overrides) {
     std::set<CellKey> Occupied;
-    for (const auto &Cell : Map.Map.Cells)
+    for (const auto &Cell : LayerCells)
       Occupied.insert(key(Cell.Coordinate));
     std::map<EdgeKey, HexBoundary> Boundaries;
-    for (const auto &Cell : Map.Map.Cells)
+    for (const auto &Cell : LayerCells)
       for (unsigned I = 0; I < 6; ++I) {
         const auto Side = static_cast<HexSide>(I);
         const auto Edge = take(canonicalEdge({Cell.Coordinate, Side}));
@@ -441,17 +490,52 @@ struct Baker {
                 : HexBoundaryKind::Solid;
         Boundaries.emplace(key(Edge), std::move(Boundary));
       }
-    for (auto Boundary : Source.EdgeOverrides) {
+    for (auto Boundary : Overrides) {
       Boundary.Edge = take(canonicalEdge(Boundary.Edge));
       Boundaries.at(key(Boundary.Edge)) = std::move(Boundary);
     }
+    std::vector<HexBoundary> Result;
+    Result.reserve(Boundaries.size());
     for (auto &[Key, Boundary] : Boundaries)
-      Map.Map.Boundaries.push_back(std::move(Boundary));
+      Result.push_back(std::move(Boundary));
+    return Result;
   }
 
-  void geometry() {
-    terrainCorners();
-    for (const auto &Cell : Map.Map.Cells) {
+  void boundaries() {
+    Map.Map.Boundaries = buildBoundaries(Map.Map.Cells, Source.EdgeOverrides);
+  }
+
+  std::optional<float> nearestOverheadCeiling(size_t FirstUpperLayer,
+                                              const HexEdge &Edge) const {
+    constexpr float FloorThickness = 0.2f;
+    const auto Other = take(neighbour(Edge.Cell, Edge.Side));
+    for (size_t U = FirstUpperLayer; U < Source.Layers.size(); ++U) {
+      const auto &Layer = Source.Layers[U];
+      std::optional<float> Nearest;
+      for (const auto &Cell : Layer.Cells) {
+        if (Cell.Type == HexTileType::Open)
+          continue;
+        const auto CellKeyValue = key(Cell.Coordinate);
+        if (CellKeyValue != key(Edge.Cell) && CellKeyValue != key(Other))
+          continue;
+        const float Ceiling = Layer.Elevation + Cell.Height - FloorThickness;
+        Nearest = Nearest ? std::min(*Nearest, Ceiling) : Ceiling;
+      }
+      if (Nearest)
+        return Nearest;
+    }
+    return std::nullopt;
+  }
+
+  void compileLayerGeometry(const std::vector<HexCell> &LayerCells,
+                            const std::vector<HexBoundary> &LayerBoundaries,
+                            float DefaultWallHeight, bool Underslab,
+                            size_t FirstUpperLayer) {
+    constexpr float FloorThickness = 0.2f;
+    terrainCorners(LayerCells, LayerBoundaries);
+    for (const auto &Cell : LayerCells) {
+      if (Cell.Type == HexTileType::Open)
+        continue;
       const auto Mesh = terrain(Cell);
       const auto Material = Materials.at(Cell.FloorMaterial.value_or(
           Cell.Type == HexTileType::Water ? "water"
@@ -459,16 +543,27 @@ struct Baker {
       append(Surfaces[Material], Mesh);
       if (Cell.Type == HexTileType::Ground)
         collision(StaticCollision, Mesh);
+      if (Underslab) {
+        const auto Slab = terrainUnderslab(Cell, FloorThickness);
+        append(Surfaces[Material], Slab);
+        if (Cell.Type == HexTileType::Ground)
+          collision(StaticCollision, Slab);
+      }
     }
-    for (const auto &Boundary : Map.Map.Boundaries) {
-      const auto Cliff = boundaryMesh(Boundary, false);
+    for (const auto &Boundary : LayerBoundaries) {
+      const auto Cliff =
+          boundaryMesh(Boundary, false, DefaultWallHeight, std::nullopt);
       if (!Cliff.Indices.empty()) {
         append(Surfaces[Materials.at(Source.Defaults.WallMaterial)], Cliff);
         collision(StaticCollision, Cliff);
       }
       if (Boundary.Kind == HexBoundaryKind::Open)
         continue;
-      const auto Mesh = boundaryMesh(Boundary, true);
+      const auto Cap = nearestOverheadCeiling(FirstUpperLayer, Boundary.Edge);
+      const auto Mesh =
+          boundaryMesh(Boundary, true, DefaultWallHeight, Cap);
+      if (Mesh.Indices.empty())
+        continue;
       const auto Material = Materials.at(
           Boundary.Material.value_or(Source.Defaults.WallMaterial));
       if (Boundary.Kind == HexBoundaryKind::Barrier) {
@@ -486,6 +581,22 @@ struct Baker {
         append(Surfaces[Material], Mesh);
         collision(StaticCollision, Mesh);
       }
+    }
+  }
+
+  void geometry() {
+    compileLayerGeometry(Map.Map.Cells, Map.Map.Boundaries,
+                         Source.Defaults.WallHeight, false, 0);
+    for (size_t I = 0; I < Source.Layers.size(); ++I) {
+      const auto &Layer = Source.Layers[I];
+      std::vector<HexCell> ShiftedCells = Layer.Cells;
+      for (auto &Cell : ShiftedCells)
+        Cell.Height += Layer.Elevation;
+      const auto LayerBoundaries =
+          buildBoundaries(ShiftedCells, Layer.EdgeOverrides);
+      compileLayerGeometry(
+          ShiftedCells, LayerBoundaries,
+          Layer.WallHeight.value_or(Source.Defaults.WallHeight), true, I + 1);
     }
     for (auto &[Index, Mesh] : Surfaces)
       Map.OriginLocalGeometry.Surfaces.push_back({std::move(Mesh), Index});
@@ -514,14 +625,20 @@ struct Baker {
     std::set<std::string> Models;
     for (const auto &Model : Source.Models)
       Models.insert(Model.Model.string());
+    for (const auto &Layer : Source.Layers)
+      for (const auto &Model : Layer.Models)
+        Models.insert(Model.Model.string());
     for (const auto &Path : Models)
       Map.Resources.Resources.push_back(
           assets::ModelRequest{take(assets::vfs::Path::parse(Path))});
   }
 
-  void placements(assets::AssetManager &Assets, assets::AssetScope &Scope) {
-    for (const auto &SourceModel : Source.Models) {
-      auto Placement = take(worldTransform(Map.Map, SourceModel.Pose));
+  void placementsForLayer(assets::AssetManager &Assets, assets::AssetScope &Scope,
+                          const std::vector<HexModelPlacement> &LayerModels,
+                          const std::vector<HexMarker> &LayerMarkers,
+                          const std::vector<HexCameraMarker> &LayerCameras) {
+    for (const auto &SourceModel : LayerModels) {
+      auto Placement = take(worldTransform(Source.Layout, SourceModel.Pose));
       Placement.Position = placementPosition(SourceModel.Pose.Position);
       CompiledHexModel Model;
       Model.ID = SourceModel.ID;
@@ -561,15 +678,31 @@ struct Baker {
       }
       Map.Models.push_back(std::move(Model));
     }
-    for (const auto &Marker : Source.Markers)
+    for (const auto &Marker : LayerMarkers)
       Map.Markers.push_back({Marker.ID,
                              {placementPosition(Marker.Position),
                               take(math::normalized(Marker.Rotation))}});
-    for (const auto &Camera : Source.Cameras)
+    for (const auto &Camera : LayerCameras)
       Map.Cameras.push_back({Camera.ID,
                              {placementPosition(Camera.Position),
                               take(math::normalized(Camera.Rotation))},
                              Camera.Projection});
+  }
+
+  void placements(assets::AssetManager &Assets, assets::AssetScope &Scope) {
+    terrainCorners(Map.Map.Cells, Map.Map.Boundaries);
+    placementsForLayer(Assets, Scope, Source.Models, Source.Markers,
+                       Source.Cameras);
+    for (const auto &Layer : Source.Layers) {
+      std::vector<HexCell> ShiftedCells = Layer.Cells;
+      for (auto &Cell : ShiftedCells)
+        Cell.Height += Layer.Elevation;
+      const auto LayerBoundaries =
+          buildBoundaries(ShiftedCells, Layer.EdgeOverrides);
+      terrainCorners(ShiftedCells, LayerBoundaries);
+      placementsForLayer(Assets, Scope, Layer.Models, Layer.Markers,
+                         Layer.Cameras);
+    }
     auto ByID = [](const auto &A, const auto &B) { return A.ID < B.ID; };
     std::sort(Map.Models.begin(), Map.Models.end(), ByID);
     std::sort(Map.Markers.begin(), Map.Markers.end(), ByID);
@@ -606,18 +739,23 @@ HexMapCompilation compileHexMap(const scene::HexMapSource &Source,
     while (!Scope.ready())
       take(Scope.preloadNext());
     std::set<std::string> Seen;
-    for (const auto &Model : Source.Models) {
-      if (!Seen.insert(Model.Model.string()).second)
-        continue;
-      const auto ModelHandle = take(Scope.model(Model.Model));
-      const auto ModelData = take(Assets->model(ModelHandle));
-      for (const auto &Warning : ModelData->Warnings)
-        Result.Diagnostics.push_back({HexMapDiagnosticSeverity::Warning,
-                                      {},
-                                      0,
-                                      0,
-                                      Model.Model.string() + ": " + Warning});
-    }
+    auto PreloadModels = [&](const std::vector<HexModelPlacement> &List) {
+      for (const auto &Model : List) {
+        if (!Seen.insert(Model.Model.string()).second)
+          continue;
+        const auto ModelHandle = take(Scope.model(Model.Model));
+        const auto ModelData = take(Assets->model(ModelHandle));
+        for (const auto &Warning : ModelData->Warnings)
+          Result.Diagnostics.push_back({HexMapDiagnosticSeverity::Warning,
+                                        {},
+                                        0,
+                                        0,
+                                        Model.Model.string() + ": " + Warning});
+      }
+    };
+    PreloadModels(Source.Models);
+    for (const auto &Layer : Source.Layers)
+      PreloadModels(Layer.Models);
     Build.placements(*Assets, Scope);
     auto Bytes = take(scene::encodeHexMap(Build.Map));
     Result.Output =

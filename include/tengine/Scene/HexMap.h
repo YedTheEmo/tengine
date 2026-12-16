@@ -80,7 +80,7 @@ struct HexMaterial {
   bool Outlined = true;
 };
 
-enum class HexTileType { Ground, Water };
+enum class HexTileType { Ground, Water, Open };
 
 enum class HexSmoothness { Straight, Curved };
 
@@ -137,6 +137,16 @@ struct HexCameraMarker {
   camera::Projection Projection = camera::Perspective{};
 };
 
+struct HexMapLayer {
+  float Elevation = 4.0f;
+  std::optional<float> WallHeight;
+  std::vector<HexCell> Cells;
+  std::vector<HexBoundary> EdgeOverrides;
+  std::vector<HexModelPlacement> Models;
+  std::vector<HexMarker> Markers;
+  std::vector<HexCameraMarker> Cameras;
+};
+
 struct HexMapSource {
   std::string ID;
   HexLayout Layout;
@@ -147,6 +157,7 @@ struct HexMapSource {
   std::vector<HexModelPlacement> Models;
   std::vector<HexMarker> Markers;
   std::vector<HexCameraMarker> Cameras;
+  std::vector<HexMapLayer> Layers;
   std::optional<std::string> DefaultCameraID;
 };
 
