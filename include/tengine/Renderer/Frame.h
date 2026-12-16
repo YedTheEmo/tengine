@@ -11,6 +11,9 @@
 #include "tengine/Renderer/Render2D/Draw2D.h"
 #include "tengine/Renderer/Render3D/Draw3D.h"
 
+#include <cstddef>
+#include <vector>
+
 namespace tengine::renderer {
 struct Frame {
   Color ClearColor = {0, 0, 0, 1};
@@ -20,9 +23,11 @@ struct Frame {
   Environment ShaderEnvironment;
   CelStyle Cel;
   SkyStyle Sky;
+  PostProcessStyle PostProcess;
   std::vector<PointLight> PointLights;
   Draw3D World;
   Draw2D Screen;
+  size_t UIOverlayStart = 0;
 };
 } // namespace tengine::renderer
 

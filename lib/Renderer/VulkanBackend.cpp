@@ -54,12 +54,17 @@ Backend::~Backend() {
     if (ShadowSampler)
       vkDestroySampler(Device, ShadowSampler, nullptr);
     ShadowSampler = VK_NULL_HANDLE;
+    if (PostSampler)
+      vkDestroySampler(Device, PostSampler, nullptr);
+    PostSampler = VK_NULL_HANDLE;
     for (auto *Layout : {SceneLayout, QuadLayout, TextureLayout,
                          CompositeLayout, SkySetLayout})
       if (Layout)
         vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
     if (OutputPass)
       vkDestroyRenderPass(Device, OutputPass, nullptr);
+    if (CompositePass)
+      vkDestroyRenderPass(Device, CompositePass, nullptr);
     if (ShadowPass)
       vkDestroyRenderPass(Device, ShadowPass, nullptr);
     if (CelPass)
@@ -338,23 +343,23 @@ void Backend::createSlots() {
           "vkCreateSemaphore");
     const VkDescriptorPoolSize Sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
                                        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
-                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5},
-                                       {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
+                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 6},
+                                       {VK_DESCRIPTOR_TYPE_SAMPLER, 2}};
     VkDescriptorPoolCreateInfo Descriptors{
         VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    Descriptors.maxSets = 4;
+    Descriptors.maxSets = 5;
     Descriptors.poolSizeCount = 4;
     Descriptors.pPoolSizes = Sizes;
     check(vkCreateDescriptorPool(Device, &Descriptors, nullptr,
                                  &Slot.Descriptors),
           "vkCreateDescriptorPool");
-    const VkDescriptorSetLayout Layouts[]{SceneLayout, QuadLayout,
-                                          CompositeLayout, SkySetLayout};
-    VkDescriptorSet Sets[4]{};
+    const VkDescriptorSetLayout Layouts[]{
+        SceneLayout, QuadLayout, CompositeLayout, SkySetLayout, TextureLayout};
+    VkDescriptorSet Sets[5]{};
     VkDescriptorSetAllocateInfo Allocate{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     Allocate.descriptorPool = Slot.Descriptors;
-    Allocate.descriptorSetCount = 4;
+    Allocate.descriptorSetCount = 5;
     Allocate.pSetLayouts = Layouts;
     check(vkAllocateDescriptorSets(Device, &Allocate, Sets),
           "vkAllocateDescriptorSets");
@@ -362,6 +367,7 @@ void Backend::createSlots() {
     Slot.QuadSet = Sets[1];
     Slot.CompositeSet = Sets[2];
     Slot.SkySet = Sets[3];
+    Slot.PostSet = Sets[4];
     Slot.ShadowImage =
         image(ShadowMapResolution, ShadowMapResolution, DepthFormat,
               VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -379,6 +385,17 @@ void Backend::createSlots() {
     Sampler.maxLod = 1;
     check(vkCreateSampler(Device, &Sampler, nullptr, &ShadowSampler),
           "vkCreateSampler(shadow)");
+  }
+  if (!PostSampler) {
+    VkSamplerCreateInfo Sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    Sampler.magFilter = VK_FILTER_LINEAR;
+    Sampler.minFilter = VK_FILTER_LINEAR;
+    Sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    Sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    Sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    Sampler.maxLod = 1;
+    check(vkCreateSampler(Device, &Sampler, nullptr, &PostSampler),
+          "vkCreateSampler(post)");
   }
 }
 
@@ -498,6 +515,47 @@ void Backend::createPasses() {
             "vkCreateFramebuffer(shadow)");
     }
   }
+  if (!CompositePass) {
+    VkAttachmentDescription Color{};
+    Color.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    Color.samples = VK_SAMPLE_COUNT_1_BIT;
+    Color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    Color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    Color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    Color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    Color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    Color.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const VkAttachmentReference Reference{
+        0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription Subpass{};
+    Subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    Subpass.colorAttachmentCount = 1;
+    Subpass.pColorAttachments = &Reference;
+    std::array<VkSubpassDependency, 2> Dependencies{};
+    Dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    Dependencies[0].dstSubpass = 0;
+    Dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    Dependencies[0].dstStageMask =
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    Dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    Dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    Dependencies[1].srcSubpass = 0;
+    Dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    Dependencies[1].srcStageMask =
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    Dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    Dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    Dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    VkRenderPassCreateInfo Info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    Info.attachmentCount = 1;
+    Info.pAttachments = &Color;
+    Info.subpassCount = 1;
+    Info.pSubpasses = &Subpass;
+    Info.dependencyCount = 2;
+    Info.pDependencies = Dependencies.data();
+    check(vkCreateRenderPass(Device, &Info, nullptr, &CompositePass),
+          "vkCreateRenderPass(composite)");
+  }
   VkAttachmentDescription Color{};
   Color.format = Format;
   Color.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -531,6 +589,10 @@ void Backend::createPasses() {
 }
 
 void Backend::destroyAttachments(Slot &Slot) {
+  if (Slot.CompositeFramebuffer)
+    vkDestroyFramebuffer(Device, Slot.CompositeFramebuffer, nullptr);
+  Slot.CompositeFramebuffer = VK_NULL_HANDLE;
+  Slot.PostImage.reset();
   if (Slot.CelFramebuffer)
     vkDestroyFramebuffer(Device, Slot.CelFramebuffer, nullptr);
   Slot.CelFramebuffer = VK_NULL_HANDLE;
@@ -712,6 +774,40 @@ void Backend::createSwapchain() {
     check(vkCreateFramebuffer(Device, &Framebuffer, nullptr,
                               &Slot.CelFramebuffer),
           "vkCreateFramebuffer(cel)");
+    Slot.PostImage =
+        image(Extent.width, Extent.height, VK_FORMAT_R16G16B16A16_SFLOAT,
+              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+              VK_IMAGE_ASPECT_COLOR_BIT);
+    VkFramebufferCreateInfo CompositeInfo{
+        VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    CompositeInfo.renderPass = CompositePass;
+    CompositeInfo.attachmentCount = 1;
+    CompositeInfo.pAttachments = &Slot.PostImage->View;
+    CompositeInfo.width = Extent.width;
+    CompositeInfo.height = Extent.height;
+    CompositeInfo.layers = 1;
+    check(vkCreateFramebuffer(Device, &CompositeInfo, nullptr,
+                              &Slot.CompositeFramebuffer),
+          "vkCreateFramebuffer(composite)");
+    const VkDescriptorImageInfo PostImageInfo{
+        VK_NULL_HANDLE, Slot.PostImage->View,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo PostSamplerInfo{PostSampler, VK_NULL_HANDLE,
+                                                VK_IMAGE_LAYOUT_UNDEFINED};
+    std::array<VkWriteDescriptorSet, 2> PostWrites{};
+    PostWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    PostWrites[0].dstSet = Slot.PostSet;
+    PostWrites[0].dstBinding = 0;
+    PostWrites[0].descriptorCount = 1;
+    PostWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    PostWrites[0].pImageInfo = &PostImageInfo;
+    PostWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    PostWrites[1].dstSet = Slot.PostSet;
+    PostWrites[1].dstBinding = 1;
+    PostWrites[1].descriptorCount = 1;
+    PostWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    PostWrites[1].pImageInfo = &PostSamplerInfo;
+    vkUpdateDescriptorSets(Device, 2, PostWrites.data(), 0, nullptr);
   }
   ++Generation;
   Dirty = false;

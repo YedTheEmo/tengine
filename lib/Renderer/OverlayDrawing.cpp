@@ -30,14 +30,23 @@ static std::array<float, 2> canvas(std::array<float, 2> Value,
 
 std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
                                  Pipelines &Programs,
-                                 std::vector<QuadVertexData> &Vertices) {
+                                 std::vector<QuadVertexData> &Vertices,
+                                 size_t &PrePostItems) {
   std::vector<OverlayItem> Result;
+  PrePostItems = 0;
   const auto Extent = Resources.GPU.Extent;
   canvas(Frame.Screen.canvas(), Extent);
+  const size_t SplitCommand =
+      Frame.PostProcess.Stage == PostProcessStage::BeforeOverlays ? 0
+      : Frame.PostProcess.Stage == PostProcessStage::BeforeUI
+          ? std::min(Frame.UIOverlayStart, Frame.Screen.commands().size())
+          : Frame.Screen.commands().size();
   size_t Index = 0;
   for (const auto &Command : Frame.Screen.commands()) {
+    const size_t CommandIndex = Index++;
+    const bool PrePost = CommandIndex < SplitCommand;
     const auto Canvas =
-        canvas(DrawAccess::canvas(Frame.Screen, Index++), Extent);
+        canvas(DrawAccess::canvas(Frame.Screen, CommandIndex), Extent);
     rectangle(Command.Bounds);
     rectangle(Command.UV);
     if (!finite(Command.Tint))
@@ -75,8 +84,8 @@ std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
     OverlayItem Item;
     Item.FirstVertex = static_cast<uint32_t>(Vertices.size());
     Item.Pipeline = Command.ProgramOverride
-                        ? Programs.program(*Command.ProgramOverride)
-                        : Programs.Quad;
+                        ? Programs.program(*Command.ProgramOverride, PrePost)
+                        : (PrePost ? Programs.QuadComposite : Programs.Quad);
     Item.Texture = Resources.texture(Command.Texture).Set;
     Item.Clip = {{static_cast<int32_t>(Left), static_cast<int32_t>(Top)},
                  {static_cast<uint32_t>(Right - Left),
@@ -101,6 +110,8 @@ std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
       Vertices.push_back(Vertex);
     }
     Result.push_back(Item);
+    if (PrePost)
+      PrePostItems = Result.size();
   }
   return Result;
 }

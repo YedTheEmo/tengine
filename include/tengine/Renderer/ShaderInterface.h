@@ -39,6 +39,7 @@ struct ProgramInterface {
 
 ProgramInterface defaultQuadInterface();
 ProgramInterface defaultSkyInterface();
+ProgramInterface defaultPostInterface();
 Error validateInterface(const assets::ShaderData &Vertex,
                         const assets::ShaderData &Fragment,
                         const ProgramInterface &Interface);

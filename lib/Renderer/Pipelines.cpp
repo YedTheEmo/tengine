@@ -15,13 +15,22 @@ void Pipelines::clear() {
   for (auto &[Key, Pipeline] : Custom)
     vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   Custom.clear();
+  for (auto &[Key, Pipeline] : CustomComposite)
+    vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  CustomComposite.clear();
   for (auto &[Key, Pipeline] : CustomSky)
     vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   CustomSky.clear();
-  for (auto *Pipeline : {Surface, Shadow, Composite, Quad, Sky})
+  for (auto &[Key, Pipeline] : CustomPost)
+    vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  CustomPost.clear();
+  for (auto *Pipeline :
+       {Surface, Shadow, Composite, Quad, QuadComposite, Sky, Post})
     if (Pipeline)
       vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
+  Post = VK_NULL_HANDLE;
   Sky = VK_NULL_HANDLE;
+  QuadComposite = VK_NULL_HANDLE;
   Quad = VK_NULL_HANDLE;
   Composite = VK_NULL_HANDLE;
   Shadow = VK_NULL_HANDLE;
@@ -29,11 +38,11 @@ void Pipelines::clear() {
 }
 
 void Pipelines::initialize() {
-  const std::array<std::span<const uint32_t>, 10> Words{
+  const std::array<std::span<const uint32_t>, 12> Words{
       surfaceVertex(),     surfaceFragment(), compositeVertex(),
       compositeFragment(), quadVertex(),      quadFragment(),
       shadowVertex(),      shadowFragment(),  skyVertex(),
-      skyFragment()};
+      skyFragment(),       postVertex(),      postFragment()};
   for (size_t I = 0; I < Words.size(); ++I) {
     assets::ShaderData Data{I % 2 == 0 ? assets::ShaderStage::Vertex
                                        : assets::ShaderStage::Fragment,
@@ -58,7 +67,7 @@ void Pipelines::initialize() {
           "vkCreatePipelineLayout");
   };
   const VkDescriptorSetLayout SurfaceSets[]{GPU.SceneLayout, GPU.TextureLayout};
-  const VkDescriptorSetLayout ShadowSets[]{GPU.SceneLayout};
+  const VkDescriptorSetLayout ShadowSets[]{GPU.SceneLayout, GPU.TextureLayout};
   const VkDescriptorSetLayout OverlaySets[]{GPU.QuadLayout, GPU.TextureLayout};
   const VkDescriptorSetLayout CompositeSets[]{GPU.SceneLayout,
                                               GPU.CompositeLayout};
@@ -182,31 +191,37 @@ void Pipelines::refresh() {
   Shadow = pipeline(Builtin[6]->Module, Builtin[7]->Module, ShadowLayout,
                     GPU.ShadowPass, 3);
   Composite = pipeline(Builtin[2]->Module, Builtin[3]->Module, CompositeLayout,
-                       GPU.OutputPass, 1);
+                       GPU.CompositePass, 1);
   Quad = pipeline(Builtin[4]->Module, Builtin[5]->Module, OverlayLayout,
                   GPU.OutputPass, 2);
+  QuadComposite = pipeline(Builtin[4]->Module, Builtin[5]->Module,
+                           OverlayLayout, GPU.CompositePass, 2);
   Sky = pipeline(Builtin[8]->Module, Builtin[9]->Module, SkyLayout,
-                 GPU.OutputPass, 1);
+                 GPU.CompositePass, 1);
+  Post = pipeline(Builtin[10]->Module, Builtin[11]->Module, OverlayLayout,
+                  GPU.OutputPass, 1);
   Generation = GPU.Generation;
 }
 
-VkPipeline Pipelines::program(const ShaderProgram &Program) {
+VkPipeline Pipelines::program(const ShaderProgram &Program, bool Composite) {
   auto &Vertex = Assets.shader(Program.Vertex);
   auto &Fragment = Assets.shader(Program.Fragment);
 
   // Cache custom pipelines by both shader identities.
   const ProgramKey Key{AssetAccess::identity(Program.Vertex),
                        AssetAccess::identity(Program.Fragment)};
-  if (const auto Found = Custom.find(Key); Found != Custom.end())
+  auto &Cache = Composite ? CustomComposite : Custom;
+  if (const auto Found = Cache.find(Key); Found != Cache.end())
     return Found->second;
   const auto VertexShader = take(Assets.Assets.shader(Program.Vertex));
   const auto FragmentShader = take(Assets.Assets.shader(Program.Fragment));
   require(validateInterface(*VertexShader, *FragmentShader,
                             defaultQuadInterface()));
-  auto *const Value = pipeline(Vertex.Module, Fragment.Module, OverlayLayout,
-                               GPU.OutputPass, 2);
+  auto *const Value =
+      pipeline(Vertex.Module, Fragment.Module, OverlayLayout,
+               Composite ? GPU.CompositePass : GPU.OutputPass, 2);
   try {
-    Custom.emplace(Key, Value);
+    Cache.emplace(Key, Value);
   } catch (...) {
     vkDestroyPipeline(GPU.Device, Value, nullptr);
     throw;
@@ -226,9 +241,31 @@ VkPipeline Pipelines::skyProgram(const ShaderProgram &Program) {
   require(
       validateInterface(*VertexShader, *FragmentShader, defaultSkyInterface()));
   auto *const Value =
-      pipeline(Vertex.Module, Fragment.Module, SkyLayout, GPU.OutputPass, 1);
+      pipeline(Vertex.Module, Fragment.Module, SkyLayout, GPU.CompositePass, 1);
   try {
     CustomSky.emplace(Key, Value);
+  } catch (...) {
+    vkDestroyPipeline(GPU.Device, Value, nullptr);
+    throw;
+  }
+  return Value;
+}
+
+VkPipeline Pipelines::postProgram(const ShaderProgram &Program) {
+  auto &Vertex = Assets.shader(Program.Vertex);
+  auto &Fragment = Assets.shader(Program.Fragment);
+  const ProgramKey Key{AssetAccess::identity(Program.Vertex),
+                       AssetAccess::identity(Program.Fragment)};
+  if (const auto Found = CustomPost.find(Key); Found != CustomPost.end())
+    return Found->second;
+  const auto VertexShader = take(Assets.Assets.shader(Program.Vertex));
+  const auto FragmentShader = take(Assets.Assets.shader(Program.Fragment));
+  require(validateInterface(*VertexShader, *FragmentShader,
+                            defaultPostInterface()));
+  auto *const Value = pipeline(Vertex.Module, Fragment.Module, OverlayLayout,
+                               GPU.OutputPass, 1);
+  try {
+    CustomPost.emplace(Key, Value);
   } catch (...) {
     vkDestroyPipeline(GPU.Device, Value, nullptr);
     throw;
@@ -249,6 +286,8 @@ void Pipelines::release(assets::ScopeID Scope) {
     }
   };
   Prune(Custom);
+  Prune(CustomComposite);
   Prune(CustomSky);
+  Prune(CustomPost);
 }
 } // namespace tengine::renderer::detail

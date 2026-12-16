@@ -103,6 +103,8 @@ ProgramInterface defaultQuadInterface() {
 
 ProgramInterface defaultSkyInterface() { return {0, {}, {0, 1, 32}}; }
 
+ProgramInterface defaultPostInterface() { return {0, {}, {0, 0, 32}}; }
+
 Error validateInterface(const assets::ShaderData &Vertex,
                         const assets::ShaderData &Fragment,
                         const ProgramInterface &Interface) {
@@ -110,7 +112,11 @@ Error validateInterface(const assets::ShaderData &Vertex,
       Interface.VertexStrideBytes == 0 && Interface.Attributes.empty() &&
       Interface.Environment.Set == 0 && Interface.Environment.Binding == 1 &&
       Interface.Environment.SizeBytes == 32;
-  if (!Sky) {
+  const bool Post =
+      Interface.VertexStrideBytes == 0 && Interface.Attributes.empty() &&
+      Interface.Environment.Set == 0 && Interface.Environment.Binding == 0 &&
+      Interface.Environment.SizeBytes == 32;
+  if (!Sky && !Post) {
     const auto Default = defaultQuadInterface();
     if (Interface.VertexStrideBytes != 32 || Interface.Environment.Set != 0 ||
         Interface.Environment.Binding != 0 ||
@@ -151,7 +157,7 @@ Error validateInterface(const assets::ShaderData &Vertex,
     const auto &Input = *VertexReflection.Module.input_variables[I];
     if (builtin(Input))
       continue;
-    if (Sky || Input.location >= Formats.size() ||
+    if (Sky || Post || Input.location >= Formats.size() ||
         Input.format != Formats[Input.location] || Input.array.dims_count ||
         Input.member_count || !usesFirstComponent(Input))
       return makeError("tengine: incompatible custom shader vertex input");

@@ -146,4 +146,17 @@ Error validate(const SkyStyle &Style) {
                      "shaders");
   return Error::success();
 }
+
+Error validate(const PostProcessStyle &Style) {
+  if (Style.Stage != PostProcessStage::BeforeOverlays &&
+      Style.Stage != PostProcessStage::BeforeUI &&
+      Style.Stage != PostProcessStage::AfterUI)
+    return makeError("tengine: unsupported post-process stage");
+  if (Style.ProgramOverride &&
+      (!Style.ProgramOverride->Vertex || !Style.ProgramOverride->Fragment))
+    return makeError(
+        "tengine: custom post-process program requires vertex and fragment "
+        "shaders");
+  return Error::success();
+}
 } // namespace tengine::renderer

@@ -133,6 +133,7 @@ Error Renderer::present(const Frame &Frame) {
       return makeError("tengine: non-finite frame clear color");
 
     // Build draw records from prepared resources before recording GPU commands.
+    detail::require(validate(Frame.PostProcess));
     const auto Globals = detail::globals(Frame, GPU.Extent);
     const auto World = detail::world(Frame, *State->Resources);
     const auto Lights = detail::pointLights(Frame);
@@ -147,9 +148,14 @@ Error Renderer::present(const Frame &Frame) {
               : State->Programs->Sky;
       SkyTexture = &State->Resources->texture(Frame.Sky.Texture);
     }
+    VkPipeline PostPipeline =
+        Frame.PostProcess.ProgramOverride
+            ? State->Programs->postProgram(*Frame.PostProcess.ProgramOverride)
+            : State->Programs->Post;
     std::vector<detail::QuadVertexData> Vertices;
-    const auto Overlays =
-        detail::overlay(Frame, *State->Resources, *State->Programs, Vertices);
+    size_t PrePostItems = 0;
+    const auto Overlays = detail::overlay(
+        Frame, *State->Resources, *State->Programs, Vertices, PrePostItems);
     auto Environment = Frame.ShaderEnvironment;
     Environment.Resolution = {static_cast<float>(GPU.Extent.width),
                               static_cast<float>(GPU.Extent.height)};
@@ -212,19 +218,12 @@ Error Renderer::present(const Frame &Frame) {
       detail::check(vkBeginCommandBuffer(Slot.Command, &Begin),
                     "vkBeginCommandBuffer");
 
-      // Render shadow map and world attachments first; the output pass composites them.
+      // Render shadow map and world attachments first; composite into PostImage.
       detail::recordShadow(GPU, *State->Programs, Slot, World);
       detail::recordWorld(GPU, *State->Programs, Slot, World);
       VkClearValue Clear{};
       std::copy(Frame.ClearColor.begin(), Frame.ClearColor.end(),
                 Clear.color.float32);
-      VkRenderPassBeginInfo Output{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-      Output.renderPass = GPU.OutputPass;
-      Output.framebuffer = GPU.Framebuffers[ImageIndex];
-      Output.renderArea.extent = GPU.Extent;
-      Output.clearValueCount = 1;
-      Output.pClearValues = &Clear;
-      vkCmdBeginRenderPass(Slot.Command, &Output, VK_SUBPASS_CONTENTS_INLINE);
       const VkViewport Viewport{0,
                                 0,
                                 static_cast<float>(GPU.Extent.width),
@@ -232,6 +231,15 @@ Error Renderer::present(const Frame &Frame) {
                                 0,
                                 1};
       const VkRect2D Scissor{{0, 0}, GPU.Extent};
+
+      VkRenderPassBeginInfo Offscreen{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+      Offscreen.renderPass = GPU.CompositePass;
+      Offscreen.framebuffer = Slot.CompositeFramebuffer;
+      Offscreen.renderArea.extent = GPU.Extent;
+      Offscreen.clearValueCount = 1;
+      Offscreen.pClearValues = &Clear;
+      vkCmdBeginRenderPass(Slot.Command, &Offscreen,
+                           VK_SUBPASS_CONTENTS_INLINE);
       vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
       vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
       if (DrawSky) {
@@ -250,9 +258,29 @@ Error Renderer::present(const Frame &Frame) {
                               State->Programs->CompositeLayout, 0, 2, Sets, 0,
                               nullptr);
       vkCmdDraw(Slot.Command, 3, 1, 0, 0);
+      detail::recordOverlay(GPU, *State->Programs, Slot,
+                            std::span(Overlays).first(PrePostItems));
+      vkCmdEndRenderPass(Slot.Command);
 
-      // Draw screen overlays after the cel-shaded world.
-      detail::recordOverlay(GPU, *State->Programs, Slot, Overlays);
+      VkRenderPassBeginInfo Output{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+      Output.renderPass = GPU.OutputPass;
+      Output.framebuffer = GPU.Framebuffers[ImageIndex];
+      Output.renderArea.extent = GPU.Extent;
+      Output.clearValueCount = 1;
+      Output.pClearValues = &Clear;
+      vkCmdBeginRenderPass(Slot.Command, &Output, VK_SUBPASS_CONTENTS_INLINE);
+      vkCmdSetViewport(Slot.Command, 0, 1, &Viewport);
+      vkCmdSetScissor(Slot.Command, 0, 1, &Scissor);
+      vkCmdBindPipeline(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        PostPipeline);
+      const VkDescriptorSet PostSets[]{Slot.QuadSet, Slot.PostSet};
+      vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              State->Programs->OverlayLayout, 0, 2, PostSets, 0,
+                              nullptr);
+      vkCmdDraw(Slot.Command, 3, 1, 0, 0);
+
+      detail::recordOverlay(GPU, *State->Programs, Slot,
+                            std::span(Overlays).subspan(PrePostItems));
       vkCmdEndRenderPass(Slot.Command);
       detail::check(vkEndCommandBuffer(Slot.Command), "vkEndCommandBuffer");
       GPU.submit(ImageIndex);

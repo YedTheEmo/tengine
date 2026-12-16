@@ -51,6 +51,8 @@ std::span<const uint32_t> shadowVertex();
 std::span<const uint32_t> shadowFragment();
 std::span<const uint32_t> skyVertex();
 std::span<const uint32_t> skyFragment();
+std::span<const uint32_t> postVertex();
+std::span<const uint32_t> postFragment();
 
 struct Buffer {
   VkDevice Device = VK_NULL_HANDLE;
@@ -117,6 +119,7 @@ struct PointLightRecord {
 
 struct Record {
   math::Matrix4 Model;
+  math::Matrix4 ShadowModel;
   math::Matrix4 NormalMatrix;
   std::array<float, 4> Tint{1, 1, 1, 1};
   std::array<float, 4> UVRect{0, 0, 1, 1};
@@ -130,7 +133,7 @@ struct QuadVertexData {
   Color Tint;
 };
 
-static_assert(sizeof(Record) == 192);
+static_assert(sizeof(Record) == 256);
 static_assert(sizeof(Environment) == 32);
 static_assert(sizeof(QuadVertexData) == 32);
 static_assert(sizeof(assets::Vertex) == 32);
@@ -140,8 +143,8 @@ static_assert(offsetof(Environment, RealTime) == 8);
 static_assert(offsetof(Environment, FrameIndex) == 12);
 static_assert(offsetof(Environment, Pointer) == 16);
 static_assert(offsetof(Environment, Custom) == 24);
-static_assert(offsetof(Record, Tint) == 128);
-static_assert(offsetof(Record, Flags) == 176);
+static_assert(offsetof(Record, Tint) == 192);
+static_assert(offsetof(Record, Flags) == 240);
 
 struct Slot {
   VkCommandPool Pool = VK_NULL_HANDLE;
@@ -153,10 +156,13 @@ struct Slot {
   VkDescriptorSet QuadSet = VK_NULL_HANDLE;
   VkDescriptorSet CompositeSet = VK_NULL_HANDLE;
   VkDescriptorSet SkySet = VK_NULL_HANDLE;
+  VkDescriptorSet PostSet = VK_NULL_HANDLE;
   std::unique_ptr<Buffer> GlobalBuffer, Records, PointLightBuffer,
       EnvironmentBuffer, QuadVertices;
   std::array<std::unique_ptr<Image>, 4> Attachments;
   VkFramebuffer CelFramebuffer = VK_NULL_HANDLE;
+  std::unique_ptr<Image> PostImage;
+  VkFramebuffer CompositeFramebuffer = VK_NULL_HANDLE;
   std::unique_ptr<Image> ShadowImage;
   VkFramebuffer ShadowFramebuffer = VK_NULL_HANDLE;
 };
@@ -180,8 +186,10 @@ public:
   VkExtent2D Extent{};
   VkRenderPass CelPass = VK_NULL_HANDLE;
   VkRenderPass ShadowPass = VK_NULL_HANDLE;
+  VkRenderPass CompositePass = VK_NULL_HANDLE;
   VkRenderPass OutputPass = VK_NULL_HANDLE;
   VkSampler ShadowSampler = VK_NULL_HANDLE;
+  VkSampler PostSampler = VK_NULL_HANDLE;
   VkDescriptorSetLayout SceneLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout QuadLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout TextureLayout = VK_NULL_HANDLE;
@@ -290,19 +298,24 @@ public:
   VkPipeline Shadow = VK_NULL_HANDLE;
   VkPipeline Composite = VK_NULL_HANDLE;
   VkPipeline Quad = VK_NULL_HANDLE;
+  VkPipeline QuadComposite = VK_NULL_HANDLE;
   VkPipeline Sky = VK_NULL_HANDLE;
+  VkPipeline Post = VK_NULL_HANDLE;
   std::map<ProgramKey, VkPipeline> Custom;
+  std::map<ProgramKey, VkPipeline> CustomComposite;
   std::map<ProgramKey, VkPipeline> CustomSky;
+  std::map<ProgramKey, VkPipeline> CustomPost;
   uint64_t Generation = 0;
-  std::array<std::unique_ptr<Shader>, 10> Builtin;
+  std::array<std::unique_ptr<Shader>, 12> Builtin;
 
   Pipelines(Backend &GPU, Resources &Assets) : GPU(GPU), Assets(Assets) {}
 
   ~Pipelines();
   void initialize();
   void refresh();
-  VkPipeline program(const ShaderProgram &Program);
+  VkPipeline program(const ShaderProgram &Program, bool Composite = false);
   VkPipeline skyProgram(const ShaderProgram &Program);
+  VkPipeline postProgram(const ShaderProgram &Program);
   void release(assets::ScopeID Scope);
 
 private:
@@ -331,7 +344,8 @@ std::vector<WorldItem> world(const Frame &Frame, Resources &Resources);
 std::vector<PointLightRecord> pointLights(const Frame &Frame);
 std::vector<OverlayItem> overlay(const Frame &Frame, Resources &Resources,
                                  Pipelines &Programs,
-                                 std::vector<QuadVertexData> &Vertices);
+                                 std::vector<QuadVertexData> &Vertices,
+                                 size_t &PrePostItems);
 Globals globals(const Frame &Frame, VkExtent2D Extent);
 void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
                   std::span<const WorldItem> Items);

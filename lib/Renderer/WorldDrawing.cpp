@@ -11,8 +11,10 @@ static math::Vector3 column(const math::Matrix4 &M, unsigned I) {
   return {M.Elements[I * 4], M.Elements[I * 4 + 1], M.Elements[I * 4 + 2]};
 }
 
-static math::Matrix4 spritePlacement(const SpriteDraw &Draw,
-                                     const Frame &Frame) {
+static math::Matrix4 spritePlacementForTarget(const SpriteDraw &Draw,
+                                              math::Vector3 TargetDirection,
+                                              math::Vector3 FallbackRight,
+                                              math::Vector3 FallbackUp) {
   const auto &Options = Draw.Options;
   auto Placement = Draw.Placement;
   normalMatrix(Placement);
@@ -21,24 +23,16 @@ static math::Matrix4 spritePlacement(const SpriteDraw &Draw,
     math::Vector3 Up;
     math::Vector3 Normal;
     if (Options.Orientation == scene::SpriteOrientation::Full) {
-      const auto Camera = take(math::inverse(Frame.View));
-      Right = take(math::normalized(column(Camera, 0)));
-      Up = take(math::normalized(column(Camera, 1)));
-      Normal = take(math::normalized(math::cross(Right, Up)));
+      Normal = take(math::normalized(TargetDirection));
+      const math::Vector3 Hint =
+          std::abs(Normal.Y) > .99f ? math::Vector3{0, 0, 1} : FallbackUp;
+      Right = take(math::normalized(math::cross(Hint, Normal)));
       Up = take(math::normalized(math::cross(Normal, Right)));
     } else {
-      const math::Vector3 Position{Placement.Elements[12],
-                                   Placement.Elements[13],
-                                   Placement.Elements[14]};
-      auto Direction = Frame.CameraPosition - Position;
+      auto Direction = TargetDirection;
       Direction.Y = 0;
-      if (math::dot(Direction, Direction) < 1e-12f) {
-        const auto Camera = take(math::inverse(Frame.View));
-        Direction = column(Camera, 2);
-        Direction.Y = 0;
-        if (math::dot(Direction, Direction) < 1e-12f)
-          Direction = {0, 0, 1};
-      }
+      if (math::dot(Direction, Direction) < 1e-12f)
+        Direction = FallbackRight;
       Normal = take(math::normalized(Direction));
       Up = {0, 1, 0};
       Right = take(math::normalized(math::cross(Up, Normal)));
@@ -66,6 +60,28 @@ static math::Matrix4 spritePlacement(const SpriteDraw &Draw,
                               {},
                               {Options.Size[0], Options.Size[1], 1}}
                   .matrix());
+}
+
+static math::Matrix4 spritePlacement(const SpriteDraw &Draw,
+                                     const Frame &Frame) {
+  const math::Vector3 Position{Draw.Placement.Elements[12],
+                               Draw.Placement.Elements[13],
+                               Draw.Placement.Elements[14]};
+  const auto Camera = take(math::inverse(Frame.View));
+  const auto CamForward = take(math::normalized(column(Camera, 2)));
+  const auto CamUp = take(math::normalized(column(Camera, 1)));
+  return spritePlacementForTarget(Draw,
+                                  Draw.Options.Orientation ==
+                                          scene::SpriteOrientation::Full
+                                      ? CamForward
+                                      : Frame.CameraPosition - Position,
+                                  CamForward, CamUp);
+}
+
+static math::Matrix4 spriteShadowPlacement(const SpriteDraw &Draw,
+                                           const Frame &Frame) {
+  const auto LightDir = take(math::normalized(Frame.Cel.DirectionToLight));
+  return spritePlacementForTarget(Draw, LightDir, {0, 0, 1}, {0, 1, 0});
 }
 
 static WorldItem sprite(const SpriteDraw &Draw, const Frame &Frame,
@@ -101,6 +117,7 @@ static WorldItem sprite(const SpriteDraw &Draw, const Frame &Frame,
     throw Failure{makeError("tengine: sprite draw region exceeds its image")};
   Record Record;
   Record.Model = spritePlacement(Draw, Frame);
+  Record.ShadowModel = spriteShadowPlacement(Draw, Frame);
   Record.NormalMatrix = normalMatrix(Record.Model);
   Record.Tint = Draw.Options.Tint;
   const auto Width = static_cast<float>(Image->Width);
@@ -131,6 +148,7 @@ std::vector<WorldItem> world(const Frame &Frame, Resources &Resources) {
       throw Failure{makeError("tengine: non-finite world material tint")};
     Record Record;
     Record.Model = Placement;
+    Record.ShadowModel = Placement;
     Record.NormalMatrix = normalMatrix(Placement);
     Record.Tint = Material.Tint;
     Record.Flags = {Group, Material.Unlit ? 1u : 0u,
@@ -308,11 +326,12 @@ void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
                           nullptr);
   for (uint32_t I = 0; I < Items.size(); ++I) {
     const auto &Item = Items[I];
-    if (Item.Data.Flags[3] != 0)
-      continue;
     const VkDeviceSize Offset = 0;
     vkCmdBindVertexBuffers(Slot.Command, 0, 1, &Item.Geometry->Vertices->Handle,
                            &Offset);
+    vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            Programs.ShadowLayout, 1, 1, &Item.Surface->Set, 0,
+                            nullptr);
     vkCmdPushConstants(Slot.Command, Programs.ShadowLayout,
                        VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &I);
     if (Item.Geometry->IndexCount) {

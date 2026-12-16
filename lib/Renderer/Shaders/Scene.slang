@@ -24,6 +24,7 @@ struct PointLightRecord {
 
 struct Record {
   column_major float4x4 Model;
+  column_major float4x4 ShadowModel;
   column_major float4x4 NormalMatrix;
   float4 Tint;
   float4 UVRect;

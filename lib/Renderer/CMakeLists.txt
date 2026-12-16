@@ -6,7 +6,7 @@ target_include_directories(tengine_spirv_reflect SYSTEM PUBLIC
   "${TENGINE_SOURCE_DIR}/third_party/spirv-reflect")
 set_target_properties(tengine_spirv_reflect PROPERTIES C_STANDARD 99)
 set(_shader_sources)
-foreach(_program Surface Composite Quad Shadow Sky)
+foreach(_program Surface Composite Quad Shadow Sky Post)
   string(TOLOWER "${_program}" _function_prefix)
   foreach(_stage vertex fragment)
     set(_source "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/${_program}.${_stage}.slang")

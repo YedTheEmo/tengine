@@ -56,9 +56,17 @@ struct SkyStyle {
   std::optional<ShaderProgram> ProgramOverride;
 };
 
+enum class PostProcessStage { BeforeOverlays, BeforeUI, AfterUI };
+
+struct PostProcessStyle {
+  PostProcessStage Stage = PostProcessStage::BeforeUI;
+  std::optional<ShaderProgram> ProgramOverride;
+};
+
 Error validate(const CelStyle &Style);
 Error validate(const PointLight &Light);
 Error validate(const SkyStyle &Style);
+Error validate(const PostProcessStyle &Style);
 } // namespace tengine::renderer
 
 #endif // TENGINE_RENDERER_RENDER3D_CELSTYLE_H
