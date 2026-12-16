@@ -544,7 +544,8 @@ static toml::table recordTemplate(const std::string &Category,
   if (Category == "models")
     return toml::table{{"id", unusedRecordID("model", ExistingRecords, Map)},
                        {"model", ""},
-                       {"cell", toml::array{0, 0}}};
+                       {"cell", toml::array{0, 0}},
+                       {"offset", toml::array{0.0, 0.0, 0.0}}};
   if (Category == "markers" || Category == "cameras")
     return toml::table{
         {"id", unusedRecordID(Category == "markers" ? "marker" : "camera",

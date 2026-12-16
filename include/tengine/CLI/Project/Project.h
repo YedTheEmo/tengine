@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace tengine::cli {
-enum class ShaderKind { Quad, Sky };
+enum class ShaderKind { Quad, Sky, Post };
 
 struct ShaderSource {
   std::filesystem::path Vertex;

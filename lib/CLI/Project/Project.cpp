@@ -175,6 +175,8 @@ Expected<Project> discoverProject(const fs::path &Directory) {
         ShaderDefinition.Kind = ShaderKind::Quad;
       else if (Kind == "sky")
         ShaderDefinition.Kind = ShaderKind::Sky;
+      else if (Kind == "post")
+        ShaderDefinition.Kind = ShaderKind::Post;
       else
         fail("unsupported shader kind: " + Kind);
       AddShader(std::move(ShaderDefinition));

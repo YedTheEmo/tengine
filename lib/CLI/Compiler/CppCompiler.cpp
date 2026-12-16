@@ -140,6 +140,7 @@ Expected<CppBuildResult> compileCpp(const CppCompileOptions &Options) {
                            utf8(Build / "cache"),
                            "-DCMAKE_CXX_COMPILER=" + utf8(Compiler),
                            "-DCMAKE_BUILD_TYPE=" + Configuration,
+                           "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                            "-G",
                            TENGINE_GENERATOR};
     if (std::string(TENGINE_GENERATOR_PLATFORM).size())
