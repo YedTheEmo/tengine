@@ -770,41 +770,57 @@ Error Scene::resumeSprite(ObjectHandle Object) {
   return Error::success();
 }
 
+void advanceSprite(const assets::SpriteData &Data, SpritePlayback &Playback,
+                   float DeltaTime) {
+  if (!std::isfinite(DeltaTime) || DeltaTime <= 0 ||
+      Playback.State != SpritePlaybackState::Playing || !Playback.Clip)
+    return;
+  const auto Clip = std::find_if(
+      Data.Clips.begin(), Data.Clips.end(),
+      [&](const auto &Value) { return Value.Name == *Playback.Clip; });
+  if (Clip == Data.Clips.end() || Clip->Frames.empty())
+    return;
+
+  std::vector<uint32_t> Sequence = Clip->Frames;
+  if (Playback.Options.PingPong && Clip->Frames.size() > 1) {
+    const size_t Stop = Playback.Options.Loop ? 1 : 0;
+    for (size_t I = Clip->Frames.size() - 1; I > Stop; --I)
+      Sequence.push_back(Clip->Frames[I - 1]);
+  }
+
+  double Duration = 0;
+  for (auto Frame : Sequence)
+    Duration += Data.Frames[Frame].DurationSeconds;
+  if (Duration <= 0)
+    return;
+
+  Playback.ClipTimeSeconds += double(DeltaTime) * Playback.Options.Speed;
+  if (Playback.Options.Loop) {
+    Playback.ClipTimeSeconds = std::fmod(Playback.ClipTimeSeconds, Duration);
+  } else if (Playback.ClipTimeSeconds >= Duration) {
+    Playback.Frame = Sequence.back();
+    Playback.State = SpritePlaybackState::Completed;
+    Playback.ClipTimeSeconds = Duration;
+    return;
+  }
+
+  double End = 0;
+  for (auto Frame : Sequence) {
+    End += Data.Frames[Frame].DurationSeconds;
+    if (Playback.ClipTimeSeconds < End) {
+      Playback.Frame = Frame;
+      break;
+    }
+  }
+}
+
 void Scene::advanceSpriteAnimations(float DeltaTime) {
   if (!std::isfinite(DeltaTime) || DeltaTime <= 0)
     return;
   for (auto &Node : State->Nodes) {
-    auto &Playback = Node.Sprite.Playback;
-    if (!Node.Alive || !Node.SpriteData ||
-        Playback.State != SpritePlaybackState::Playing || !Playback.Clip)
+    if (!Node.Alive || !Node.SpriteData)
       continue;
-    const auto Clip = std::find_if(
-        Node.SpriteData->Clips.begin(), Node.SpriteData->Clips.end(),
-        [&](const auto &Value) { return Value.Name == *Playback.Clip; });
-    if (Clip == Node.SpriteData->Clips.end())
-      continue;
-
-    // Advance animation from simulation time, independent of render frequency.
-    double Duration = 0;
-    for (auto Frame : Clip->Frames)
-      Duration += Node.SpriteData->Frames[Frame].DurationSeconds;
-    Playback.ClipTimeSeconds += double(DeltaTime) * Playback.Options.Speed;
-    if (Playback.Options.Loop)
-      Playback.ClipTimeSeconds = std::fmod(Playback.ClipTimeSeconds, Duration);
-    else if (Playback.ClipTimeSeconds >= Duration) {
-      Playback.Frame = Clip->Frames.back();
-      Playback.State = SpritePlaybackState::Completed;
-      Playback.ClipTimeSeconds = Duration;
-      continue;
-    }
-    double End = 0;
-    for (auto Frame : Clip->Frames) {
-      End += Node.SpriteData->Frames[Frame].DurationSeconds;
-      if (Playback.ClipTimeSeconds < End) {
-        Playback.Frame = Frame;
-        break;
-      }
-    }
+    advanceSprite(*Node.SpriteData, Node.Sprite.Playback, DeltaTime);
   }
 }
 

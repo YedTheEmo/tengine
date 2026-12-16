@@ -36,6 +36,7 @@ struct SpritePlaybackOptions {
   bool Loop = true;
   float Speed = 1;
   bool Restart = false;
+  bool PingPong = false;
 };
 
 struct SpritePlayback {
@@ -54,6 +55,8 @@ struct SpriteState {
 
 Error validate(const SpriteOptions &Options);
 Error validate(const SpritePlaybackOptions &Options);
+void advanceSprite(const assets::SpriteData &Data, SpritePlayback &Playback,
+                   float DeltaTime);
 } // namespace tengine::scene
 
 #endif // TENGINE_SCENE_SPRITE_H
