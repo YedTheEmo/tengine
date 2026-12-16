@@ -24,7 +24,11 @@ public:
   Error stop(platform::audio::PlaybackHandle Playback);
   Expected<platform::audio::PlaybackState>
   state(platform::audio::PlaybackHandle Playback) const;
+  Error setListener(const platform::audio::Listener &State);
   Error setVolume(platform::audio::PlaybackHandle Playback, float Volume);
+  Error setPitch(platform::audio::PlaybackHandle Playback, float Pitch);
+  Error setPosition(platform::audio::PlaybackHandle Playback,
+                    const math::Vector3 &Position);
 
 private:
   friend class detail::Runtime;

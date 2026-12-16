@@ -228,9 +228,23 @@ AudioPlayback::state(platform::audio::PlaybackHandle Playback) const {
   return Owner.Platform->audio().state(Playback);
 }
 
+Error AudioPlayback::setListener(const platform::audio::Listener &State) {
+  return Owner.Platform->audio().setListener(State);
+}
+
 Error AudioPlayback::setVolume(platform::audio::PlaybackHandle Playback,
                                float Volume) {
   return Owner.Platform->audio().setVolume(Playback, Volume);
+}
+
+Error AudioPlayback::setPitch(platform::audio::PlaybackHandle Playback,
+                              float Pitch) {
+  return Owner.Platform->audio().setPitch(Playback, Pitch);
+}
+
+Error AudioPlayback::setPosition(platform::audio::PlaybackHandle Playback,
+                                 const math::Vector3 &Position) {
+  return Owner.Platform->audio().setPosition(Playback, Position);
 }
 
 Bindings &SetupContext::bindings() { return Owner.BindingAPI; }

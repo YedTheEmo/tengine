@@ -8,6 +8,7 @@
 #define TENGINE_PLATFORM_AUDIO_AUDIO_H
 
 #include "tengine/Assets/Asset.h"
+#include "tengine/Math/Math.h"
 #include "tengine/Support/Error.h"
 
 #include <cstdint>
@@ -24,9 +25,20 @@ struct Options {
   float MasterVolume = 1;
 };
 
+struct Listener {
+  math::Vector3 Position{0, 0, 0};
+  math::Vector3 Forward{0, 0, -1};
+  math::Vector3 Up{0, 1, 0};
+};
+
 struct PlaybackOptions {
   float Volume = 1;
+  float Pitch = 1;
   bool Loop = false;
+  bool Spatial = false;
+  math::Vector3 Position{0, 0, 0};
+  float MinDistance = 1;
+  float MaxDistance = 30;
 };
 
 class PlaybackHandle {
@@ -56,7 +68,10 @@ public:
   Error resume(PlaybackHandle Playback);
   Error stop(PlaybackHandle Playback);
   Expected<PlaybackState> state(PlaybackHandle Playback) const;
+  Error setListener(const Listener &State);
   Error setVolume(PlaybackHandle Playback, float Volume);
+  Error setPitch(PlaybackHandle Playback, float Pitch);
+  Error setPosition(PlaybackHandle Playback, const math::Vector3 &Position);
   Error setMasterVolume(float Volume);
   float masterVolume() const;
   void stopScope(assets::ScopeID Scope);

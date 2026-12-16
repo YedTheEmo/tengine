@@ -9,5 +9,5 @@ tengine_add_library(Platform
   Audio/Audio.cpp)
 
 target_link_libraries(tengine_Platform
-  PUBLIC tengine::Support
+  PUBLIC tengine::Support tengine::Math
   PRIVATE SDL3::SDL3 tengine::Assets)
