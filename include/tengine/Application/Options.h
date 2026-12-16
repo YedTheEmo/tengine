@@ -12,7 +12,9 @@
 #include "tengine/Assets/Options.h"
 #include "tengine/Persistence/Persistence.h"
 #include "tengine/Presentation/Dialogue/Dialogue.h"
+#include "tengine/Presentation/HUD/HUD.h"
 #include "tengine/Presentation/Menus/Menus.h"
+#include "tengine/Presentation/Widgets/Widgets.h"
 #include "tengine/Renderer/Options.h"
 #include "tengine/Scene/Transition.h"
 #include "tengine/Timing/Options.h"
@@ -32,6 +34,8 @@ struct Options {
   std::optional<persistence::Options> Persistence;
   presentation::dialogue::SidebarOptions StoryPresentation;
   presentation::menus::Options Menus;
+  presentation::widgets::Theme Widgets;
+  presentation::hud::Options HUD;
 };
 } // namespace tengine::application
 

@@ -448,6 +448,19 @@ Error RenderContext::setSky(const renderer::SkyStyle &Sky) {
   return Error::success();
 }
 
+const renderer::PostProcessStyle &RenderContext::postProcess() const {
+  return Owner.Frame ? Owner.Frame->PostProcess : Owner.ActivePostProcess;
+}
+
+Error RenderContext::setPostProcess(const renderer::PostProcessStyle &Style) {
+  if (auto Failure = renderer::validate(Style))
+    return Failure;
+  Owner.ActivePostProcess = Style;
+  if (Owner.Frame)
+    Owner.Frame->PostProcess = Style;
+  return Error::success();
+}
+
 AudioPlayback &RenderContext::audio() { return Owner.AudioAPI; }
 
 Requests &RenderContext::requests() { return Owner.RequestAPI; }

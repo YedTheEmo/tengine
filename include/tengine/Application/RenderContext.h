@@ -59,6 +59,8 @@ public:
   Error setClearColor(const renderer::Color &Color);
   const renderer::SkyStyle &sky() const;
   Error setSky(const renderer::SkyStyle &Sky);
+  const renderer::PostProcessStyle &postProcess() const;
+  Error setPostProcess(const renderer::PostProcessStyle &Style);
   AudioPlayback &audio();
   Requests &requests();
 

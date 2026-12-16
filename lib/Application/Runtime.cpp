@@ -146,7 +146,7 @@ Error Runtime::execute() {
   Menu = take(menus::Menu::create(*Assets, Pair, Config.Menus));
   Dialogue = take(
       dialogue::DialoguePanel::create(*Assets, Pair, Config.StoryPresentation));
-  Widgets = take(widgets::Context::create(*Assets, Pair));
+  Widgets = take(widgets::Context::create(*Assets, Pair, Config.Widgets));
   auto InitialSettings = Settings->values();
   InitialSettings.Fullscreen =
       FullscreenOverride.value_or(InitialSettings.Fullscreen);
@@ -935,6 +935,7 @@ Error Runtime::render(double Now) {
   Drawing.Cel = ActiveCelStyle;
   Drawing.ClearColor = ActiveClearColor;
   Drawing.Sky = ActiveSky;
+  Drawing.PostProcess = ActivePostProcess;
   Drawing.ShaderEnvironment.RealTime = static_cast<float>(
       std::min(Now, static_cast<double>(std::numeric_limits<float>::max())));
   Drawing.ShaderEnvironment.FrameIndex = FrameIndex;
@@ -961,6 +962,7 @@ Error Runtime::render(double Now) {
     return Failure;
   if (Quit)
     return Error::success();
+  Drawing.UIOverlayStart = Drawing.Screen.commands().size();
   if (CustomWidgetsValid)
     require(Widgets->appendTo(Drawing.Screen));
   require(Dialogue->appendTo(Drawing.Screen));

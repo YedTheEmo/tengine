@@ -184,6 +184,7 @@ public:
   renderer::CelStyle ActiveCelStyle;
   renderer::Color ActiveClearColor{0, 0, 0, 1};
   renderer::SkyStyle ActiveSky;
+  renderer::PostProcessStyle ActivePostProcess;
   renderer::Frame *Frame = nullptr;
   DisplayState Display = DisplayState::MainMenu;
   Error LastError;
