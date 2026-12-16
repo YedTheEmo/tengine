@@ -108,6 +108,8 @@ struct Globals {
   std::array<float, 4> SkyTop{};
   std::array<float, 4> SkyHorizon{};
   std::array<float, 4> SkyBottom{};
+  std::array<float, 4> FogColor{};
+  std::array<float, 4> FogDistance{};
   std::array<uint32_t, 4> Info{};
   std::array<uint32_t, 4> SkyInfo{};
 };

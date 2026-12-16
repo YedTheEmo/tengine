@@ -108,6 +108,18 @@ Error validate(const CelStyle &Style) {
       O.SharpAngleDegrees <= 0 || O.SharpAngleDegrees > 180 ||
       !std::isfinite(O.DepthSensitivity) || O.DepthSensitivity <= 0)
     return makeError("tengine: invalid cel outline parameters");
+  const auto &F = Style.Fog;
+  if (!Color(F.Color))
+    return makeError("tengine: fog color must be within [0,1]");
+  if (!std::isfinite(F.StartDistance) || !std::isfinite(F.EndDistance) ||
+      F.StartDistance < 0 || F.EndDistance < 0 ||
+      (F.EndDistance > 0 && F.StartDistance >= F.EndDistance))
+    return makeError("tengine: invalid cel fog distance range");
+  if (!std::isfinite(F.HeightBottom) || !std::isfinite(F.HeightTop) ||
+      !std::isfinite(F.HeightDensity) || F.HeightDensity < 0 ||
+      F.HeightDensity > 1 ||
+      (F.HeightDensity > 0 && F.HeightBottom >= F.HeightTop))
+    return makeError("tengine: invalid cel fog height parameters");
   return Error::success();
 }
 

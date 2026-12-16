@@ -282,9 +282,13 @@ Globals globals(const Frame &Frame, VkExtent2D Extent) {
     Value.SkyTop[I] = Frame.Sky.TopColor[I];
     Value.SkyHorizon[I] = Frame.Sky.HorizonColor[I];
     Value.SkyBottom[I] = Frame.Sky.BottomColor[I];
+    Value.FogColor[I] = Frame.Cel.Fog.Color[I];
     for (unsigned J = 0; J < 3; ++J)
       Value.Bands[I][J] = Frame.Cel.Bands[I][J];
   }
+  Value.FogColor[3] = Frame.Cel.Fog.HeightDensity;
+  Value.FogDistance = {Frame.Cel.Fog.StartDistance, Frame.Cel.Fog.EndDistance,
+                       Frame.Cel.Fog.HeightBottom, Frame.Cel.Fog.HeightTop};
   Value.Parameters = {Frame.Cel.Thresholds[0], Frame.Cel.Thresholds[1],
                       std::cos(Frame.Cel.Outline.SharpAngleDegrees *
                                std::numbers::pi_v<float> / 180),

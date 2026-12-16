@@ -23,6 +23,15 @@ struct OutlineStyle {
   float DepthSensitivity = .02f;
 };
 
+struct FogStyle {
+  std::array<float, 3> Color = {0, 0, 0};
+  float StartDistance = 0;
+  float EndDistance = 0;
+  float HeightBottom = 0;
+  float HeightTop = 0;
+  float HeightDensity = 0;
+};
+
 struct CelStyle {
   math::Vector3 DirectionToLight = {-.4f, .8f, .6f};
   std::array<float, 3> LightColor = {1, 1, 1};
@@ -33,6 +42,7 @@ struct CelStyle {
   float ShadowVisibility = .35f;
   float ShadowDistance = 40.0f;
   OutlineStyle Outline;
+  FogStyle Fog;
 };
 
 struct PointLight {

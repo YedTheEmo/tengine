@@ -13,6 +13,8 @@ struct Globals {
   float4 SkyTop;
   float4 SkyHorizon;
   float4 SkyBottom;
+  float4 FogColor;
+  float4 FogDistance;
   uint4 Info;
   uint4 SkyInfo;
 };

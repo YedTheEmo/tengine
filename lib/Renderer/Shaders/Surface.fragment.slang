@@ -73,6 +73,21 @@ Output main([[vk::location(0)]] float2 UV : TEXCOORD0,
     Base.rgb *= Lit;
   }
 
+  float DistFog = 0.0;
+  if (Scene.FogDistance.y > Scene.FogDistance.x) {
+    float Dist = length(World - Scene.Camera.xyz);
+    DistFog = saturate((Dist - Scene.FogDistance.x) /
+                       (Scene.FogDistance.y - Scene.FogDistance.x));
+  }
+  float HeightFog = 0.0;
+  if (Scene.FogColor.w > 0.0 && Scene.FogDistance.w > Scene.FogDistance.z) {
+    HeightFog = saturate((Scene.FogDistance.w - World.y) /
+                         (Scene.FogDistance.w - Scene.FogDistance.z)) *
+                Scene.FogColor.w;
+  }
+  float FogFactor = saturate(max(DistFog, HeightFog));
+  Base.rgb = lerp(Base.rgb, Scene.FogColor.rgb, FogFactor);
+
   Output O;
   O.Color = float4(Base.rgb, 1);
   O.NormalMask = float4(N, D.Flags.z != 0 ? 1 : 0);
