@@ -23,6 +23,7 @@ struct Prompt {
 struct Options {
   widgets::Theme Theme;
   bool Crosshair = true;
+  std::optional<assets::TextureHandle> CrosshairTexture;
   renderer::Color CrosshairColor = {.88f, .85f, .79f, 1};
   float CrosshairSize = 12;
   float CrosshairThickness = 2;

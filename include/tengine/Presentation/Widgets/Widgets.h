@@ -23,6 +23,12 @@ namespace detail {
 class Access;
 } // namespace detail
 
+struct NineSlice {
+  assets::TextureHandle Texture;
+  float BorderPixels = 8;
+  renderer::Color Tint = {1, 1, 1, 1};
+};
+
 struct Theme {
   renderer::Color Text = {.88f, .85f, .79f, 1};
   renderer::Color SecondaryText = {.57f, .54f, .49f, 1};
@@ -39,6 +45,11 @@ struct Theme {
   float ControlHeight = 48;
   float MarkerWidth = 2;
   float Scale = 1;
+  std::optional<NineSlice> PanelBackground;
+  std::optional<NineSlice> ControlBackground;
+  std::optional<NineSlice> HoverBackground;
+  std::optional<NineSlice> PressedBackground;
+  std::optional<renderer::ShaderProgram> ProgramOverride;
 };
 enum class Anchor {
   TopLeft,
@@ -79,6 +90,8 @@ struct WidgetOptions {
   FontRole Role = FontRole::Body;
   Tone TextTone = Tone::Normal;
   text::Alignment Alignment = text::Alignment::Left;
+  std::optional<NineSlice> Background;
+  std::optional<renderer::ShaderProgram> ProgramOverride;
 };
 
 struct PanelOptions {

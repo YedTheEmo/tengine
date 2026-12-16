@@ -726,25 +726,93 @@ struct Context::Impl {
     }
   }
 
+  void nineSlice(const Rect &Bounds, const NineSlice &Slice, const Rect &Clip,
+                 const std::optional<renderer::ShaderProgram> &Program,
+                 float AlphaScale = 1.0f) {
+    const auto Texture = ui::take(Assets.texture(Slice.Texture));
+    const auto Image = ui::take(Assets.image(Texture->Image));
+    const float ImageWidth = static_cast<float>(Image->Width);
+    const float ImageHeight = static_cast<float>(Image->Height);
+    if (Bounds.Width <= 0 || Bounds.Height <= 0 || ImageWidth <= 0 ||
+        ImageHeight <= 0)
+      return;
+    const float B =
+        std::min({Slice.BorderPixels, Bounds.Width * .5f, Bounds.Height * .5f,
+                  ImageWidth * .5f, ImageHeight * .5f});
+    const float U0 = B / ImageWidth;
+    const float V0 = B / ImageHeight;
+    const float U1 = 1.0f - U0;
+    const float V1 = 1.0f - V0;
+    const float X[]{Bounds.X, Bounds.X + B, Bounds.X + Bounds.Width - B,
+                    Bounds.X + Bounds.Width};
+    const float Y[]{Bounds.Y, Bounds.Y + B, Bounds.Y + Bounds.Height - B,
+                    Bounds.Y + Bounds.Height};
+    const float U[]{0, U0, U1, 1};
+    const float V[]{0, V0, V1, 1};
+    auto Tint = Slice.Tint;
+    Tint[3] *= AlphaScale;
+    for (unsigned Row = 0; Row < 3; ++Row) {
+      const float H = Y[Row + 1] - Y[Row];
+      const float VH = V[Row + 1] - V[Row];
+      if (H <= 0 || VH <= 0)
+        continue;
+      for (unsigned Col = 0; Col < 3; ++Col) {
+        const float W = X[Col + 1] - X[Col];
+        const float UW = U[Col + 1] - U[Col];
+        if (W <= 0 || UW <= 0)
+          continue;
+        Draw.quad({{X[Col], Y[Row], W, H},
+                   {U[Col], V[Row], UW, VH},
+                   Tint,
+                   Slice.Texture,
+                   Clip,
+                   Program});
+      }
+    }
+  }
+
   void paint(size_t Index, size_t Hot) {
     const auto &WidgetNode = Nodes[Index];
+    const auto &Program = WidgetNode.Options.ProgramOverride
+                              ? WidgetNode.Options.ProgramOverride
+                              : Style.ProgramOverride;
     if (WidgetNode.Type == Kind::Panel) {
-      ui::quad(Draw, WidgetNode.Box, Style.Panel, WidgetNode.Clip);
-      border(WidgetNode, Style.MarkerOutline);
+      const auto &Background = WidgetNode.Options.Background
+                                   ? WidgetNode.Options.Background
+                                   : Style.PanelBackground;
+      if (Background) {
+        nineSlice(WidgetNode.Box, *Background, WidgetNode.Clip, Program);
+      } else {
+        ui::quad(Draw, WidgetNode.Box, Style.Panel, WidgetNode.Clip);
+        border(WidgetNode, Style.MarkerOutline);
+      }
     }
     if (control(WidgetNode)) {
-      auto Color = Style.Control;
-      if (Index == Hot)
-        for (unsigned I = 0; I < 3; ++I)
-          Color[I] = std::min(1.f, Color[I] + .045f);
-      if (WidgetNode.ID == Active)
-        Color = Style.Accent;
-      if (!WidgetNode.Options.Enabled)
-        Color[3] *= .5f;
-      ui::quad(Draw, WidgetNode.Box, Color, WidgetNode.Clip);
-      border(WidgetNode, Focus == WidgetNode.ID && WidgetNode.Options.Enabled
-                             ? Style.Accent
-                             : Style.MarkerOutline);
+      const auto &Background =
+          WidgetNode.Options.Background
+              ? WidgetNode.Options.Background
+              : (WidgetNode.ID == Active && Style.PressedBackground
+                     ? Style.PressedBackground
+                     : (Index == Hot && Style.HoverBackground
+                            ? Style.HoverBackground
+                            : Style.ControlBackground));
+      if (Background) {
+        nineSlice(WidgetNode.Box, *Background, WidgetNode.Clip, Program,
+                  WidgetNode.Options.Enabled ? 1.0f : .5f);
+      } else {
+        auto Color = Style.Control;
+        if (Index == Hot)
+          for (unsigned I = 0; I < 3; ++I)
+            Color[I] = std::min(1.f, Color[I] + .045f);
+        if (WidgetNode.ID == Active)
+          Color = Style.Accent;
+        if (!WidgetNode.Options.Enabled)
+          Color[3] *= .5f;
+        ui::quad(Draw, WidgetNode.Box, Color, WidgetNode.Clip);
+        border(WidgetNode, Focus == WidgetNode.ID && WidgetNode.Options.Enabled
+                               ? Style.Accent
+                               : Style.MarkerOutline);
+      }
       if (WidgetNode.Type == Kind::Check) {
         Rect Box{WidgetNode.Box.X + 8,
                  WidgetNode.Box.Y + (WidgetNode.Box.Height - 20) / 2, 20, 20};

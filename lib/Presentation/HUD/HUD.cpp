@@ -88,15 +88,24 @@ Error HUD::update(const widgets::Viewport &Viewport,
       const auto X = Canvas.Width / 2;
       const auto Y = Canvas.Height / 2;
       const auto HalfSize = HUDState.Config.CrosshairSize / 2;
-      const auto HalfThickness = HUDState.Config.CrosshairThickness / 2;
-      ui::quad(
-          HUDState.Draw,
-          {X - HalfSize, Y - HalfThickness, 2 * HalfSize, 2 * HalfThickness},
-          HUDState.Config.CrosshairColor);
-      ui::quad(
-          HUDState.Draw,
-          {X - HalfThickness, Y - HalfSize, 2 * HalfThickness, 2 * HalfSize},
-          HUDState.Config.CrosshairColor);
+      if (HUDState.Config.CrosshairTexture) {
+        ui::take(HUDState.Assets.texture(*HUDState.Config.CrosshairTexture));
+        HUDState.Draw.quad(
+            {{X - HalfSize, Y - HalfSize, 2 * HalfSize, 2 * HalfSize},
+             {0, 0, 1, 1},
+             HUDState.Config.CrosshairColor,
+             *HUDState.Config.CrosshairTexture});
+      } else {
+        const auto HalfThickness = HUDState.Config.CrosshairThickness / 2;
+        ui::quad(
+            HUDState.Draw,
+            {X - HalfSize, Y - HalfThickness, 2 * HalfSize, 2 * HalfThickness},
+            HUDState.Config.CrosshairColor);
+        ui::quad(
+            HUDState.Draw,
+            {X - HalfThickness, Y - HalfSize, 2 * HalfThickness, 2 * HalfSize},
+            HUDState.Config.CrosshairColor);
+      }
     }
     HUDState.Ready = true;
     return Error::success();

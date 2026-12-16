@@ -153,6 +153,17 @@ inline void theme(const widgets::Theme &Theme) {
       Theme.Padding < 0 || Theme.Gap < 0 || Theme.Margin < 0 ||
       Theme.ControlHeight <= 0 || Theme.MarkerWidth < 0 || Theme.Scale <= 0)
     fail("invalid presentation theme dimensions");
+  for (const auto *Slice : {&Theme.PanelBackground, &Theme.ControlBackground,
+                            &Theme.HoverBackground, &Theme.PressedBackground}) {
+    if (!*Slice)
+      continue;
+    if (!(*Slice)->Texture || !std::isfinite((*Slice)->BorderPixels) ||
+        (*Slice)->BorderPixels < 0 || !color((*Slice)->Tint))
+      fail("invalid presentation nine-slice background");
+  }
+  if (Theme.ProgramOverride &&
+      (!Theme.ProgramOverride->Vertex || !Theme.ProgramOverride->Fragment))
+    fail("invalid presentation shader override");
 }
 
 struct Canvas {
