@@ -17,10 +17,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-19 clang-format-19 clang-tidy-19 ninja-build libvulkan-dev
       - name: Install slangc
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SLANG_URL=$(python3 -c '
-          import json, re, urllib.request
-          data = json.load(urllib.request.urlopen("https://api.github.com/repos/shader-slang/slang/releases/latest"))
+          import json, os, re, urllib.request
+          headers = {}
+          if os.environ.get("GH_TOKEN"):
+              headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+          req = urllib.request.Request(
+              "https://api.github.com/repos/shader-slang/slang/releases/latest",
+              headers=headers,
+          )
+          data = json.load(urllib.request.urlopen(req))
           for asset in data["assets"]:
               if re.fullmatch(r"slang-[^/]+-linux-x86_64\.tar\.gz", asset["name"]):
                   print(asset["browser_download_url"])
