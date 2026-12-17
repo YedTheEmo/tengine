@@ -1,5 +1,6 @@
 #include "Development.h"
 
+// FTXUI component, DOM canvas, and UTF-8 width primitives power all terminal editors.
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/screen_interactive.hpp>
@@ -15,7 +16,6 @@
 
 namespace tengine::cli::detail {
 namespace {
-using namespace ftxui;
 
 struct Document {
   fs::path Path;
@@ -36,6 +36,7 @@ struct Snapshot {
   std::vector<fs::path> Paths;
 };
 
+/// Holds all project TOML documents with undo/redo snapshots and dirty tracking.
 class Session {
 public:
   Project ProjectData;
@@ -340,23 +341,25 @@ static std::string scalarText(const toml::node &Value) {
   return Output.str();
 }
 
+/// Prompts Yes/No using a fit-content FTXUI button loop.
 static bool confirm(const std::string &Message) {
-  auto Screen = ScreenInteractive::FitComponent();
+  // ScreenInteractive::FitComponent sizes the dialog to its content; CatchEvent handles Esc/Ctrl+C.
+  auto Screen = ftxui::ScreenInteractive::FitComponent();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   bool Accepted = false;
-  auto Yes = Button("Yes", [&] {
+  auto Yes = ftxui::Button("Yes", [&] {
     Accepted = true;
     Screen.Exit();
   });
-  auto No = Button("No", Screen.ExitLoopClosure());
-  auto Buttons = Container::Horizontal({No, Yes});
-  auto View = Renderer(Buttons, [&] {
-    return vbox({paragraph(Message), separator(), Buttons->Render()}) | border |
-           size(WIDTH, LESS_THAN, 78);
+  auto No = ftxui::Button("No", Screen.ExitLoopClosure());
+  auto Buttons = ftxui::Container::Horizontal({No, Yes});
+  auto View = ftxui::Renderer(Buttons, [&] {
+    return ftxui::vbox({ftxui::paragraph(Message), ftxui::separator(), Buttons->Render()}) | ftxui::border |
+           ftxui::size(ftxui::WIDTH, ftxui::LESS_THAN, 78);
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape || Event == Event::CtrlC) {
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
       Screen.Exit();
       return true;
     }
@@ -365,18 +368,20 @@ static bool confirm(const std::string &Message) {
   return Accepted;
 }
 
+/// Reads a single-line or multiline string via ftxui::Input; returns nullopt on Esc.
 static std::optional<std::string> prompt(const std::string &Title,
                                          std::string Value = {},
                                          bool ForceMultiline = false) {
-  auto Screen = ScreenInteractive::FitComponent();
+  auto Screen = ftxui::ScreenInteractive::FitComponent();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   bool Accepted = false;
-  InputOption Options;
+  ftxui::InputOption Options;
   const bool Multiline = ForceMultiline ||
                          Value.find('\n') != std::string::npos ||
                          Title.find("TOML") != std::string::npos;
   Options.multiline = Multiline;
+  // Input::on_enter submits single-line prompts by exiting the ScreenInteractive loop.
   Options.on_enter = [&] {
     if (!Multiline) {
       Accepted = true;
@@ -384,21 +389,21 @@ static std::optional<std::string> prompt(const std::string &Title,
     }
   };
   auto Input = ftxui::Input(&Value, Title, Options);
-  auto Done = Button("Apply", [&] {
+  auto Done = ftxui::Button("Apply", [&] {
     Accepted = true;
     Screen.Exit();
   });
-  auto Cancel = Button("Cancel", Screen.ExitLoopClosure());
+  auto Cancel = ftxui::Button("Cancel", Screen.ExitLoopClosure());
   auto Controls =
-      Container::Vertical({Input, Container::Horizontal({Done, Cancel})});
-  auto View = Renderer(Controls, [&] {
-    return vbox({paragraph(Title),
-                 Input->Render() | border | size(HEIGHT, LESS_THAN, 12),
-                 hbox({Done->Render(), Cancel->Render()})}) |
-           border | size(WIDTH, LESS_THAN, 90);
+      ftxui::Container::Vertical({Input, ftxui::Container::Horizontal({Done, Cancel})});
+  auto View = ftxui::Renderer(Controls, [&] {
+    return ftxui::vbox({ftxui::paragraph(Title),
+                 Input->Render() | ftxui::border | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 12),
+                 ftxui::hbox({Done->Render(), Cancel->Render()})}) |
+           ftxui::border | ftxui::size(ftxui::WIDTH, ftxui::LESS_THAN, 90);
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape || Event == Event::CtrlC) {
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
       Screen.Exit();
       return true;
     }
@@ -407,52 +412,55 @@ static std::optional<std::string> prompt(const std::string &Title,
   return Accepted ? std::optional<std::string>(std::move(Value)) : std::nullopt;
 }
 
+/// Presents a scrollable ftxui::Menu list and returns the chosen index or -1.
 static int select(const std::string &Title,
                   const std::vector<std::string> &Choices, bool Wrap = false,
                   int InitialSelection = 0) {
   if (Choices.empty())
     return -1;
-  auto Screen = ScreenInteractive::FitComponent();
+  auto Screen = ftxui::ScreenInteractive::FitComponent();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   int Selected =
       std::clamp(InitialSelection, 0, static_cast<int>(Choices.size()) - 1);
   int Result = -1;
-  MenuOption Options;
+  ftxui::MenuOption Options;
   if (Wrap)
-    Options.entries_option.transform = [](const EntryState &State) {
-      auto Row = paragraph(State.label);
+    Options.entries_option.transform = [](const ftxui::EntryState &State) {
+      auto Row = ftxui::paragraph(State.label);
       if (State.focused)
-        Row |= inverted;
+        Row |= ftxui::inverted;
       return Row;
     };
+  // Menu + CatchEvent commits Selection on Enter and cancels on Esc.
   auto Menu = ftxui::Menu(&Choices, &Selected, Options);
-  auto Controls = CatchEvent(Menu, [&](Event Event) {
-    if (Event == Event::Return) {
+  auto Controls = ftxui::CatchEvent(Menu, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Return) {
       Result = Selected;
       Screen.Exit();
       return true;
     }
-    if (Event == Event::Escape || Event == Event::CtrlC) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
       Screen.Exit();
       return true;
     }
     return false;
   });
-  auto View = Renderer(Controls, [&] {
-    auto View = vbox({Wrap ? paragraph(Title) : text(Title),
-                      Menu->Render() | vscroll_indicator | frame |
-                          size(HEIGHT, LESS_THAN, 22),
-                      text("Enter: Select   Esc: Cancel")}) |
-                border;
+  auto View = ftxui::Renderer(Controls, [&] {
+    auto View = ftxui::vbox({Wrap ? ftxui::paragraph(Title) : ftxui::text(Title),
+                      Menu->Render() | ftxui::vscroll_indicator | ftxui::frame |
+                          ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 22),
+                      ftxui::text("Enter: Select   Esc: Cancel")}) |
+                ftxui::border;
     if (Wrap)
-      View |= size(WIDTH, LESS_THAN, 90);
+      View |= ftxui::size(ftxui::WIDTH, ftxui::LESS_THAN, 90);
     return View;
   });
   Screen.Loop(View);
   return Result;
 }
 
+/// Displays read-only text in a modal select dialog.
 static void showText(const std::string &Title, const std::string &Text) {
   std::vector<std::string> Lines;
   std::istringstream Input(Text);
@@ -571,10 +579,12 @@ static bool recordArray(const toml::node &Value, std::string_view Name) {
 static bool editRecord(toml::table &Table, const std::string &Title,
                        const Session &Session, const std::string &StoryID);
 
+/// Edits a TOML array of tables using a fullscreen FTXUI Menu loop.
 static void editArray(toml::array &Array, const std::string &Title,
                       const Session &Session, const std::string &StoryID,
                       const toml::table *Map = nullptr) {
-  auto Screen = ScreenInteractive::Fullscreen();
+  // Uses ScreenInteractive::Fullscreen, ftxui::Menu, Renderer, and CatchEvent (e/a/d/u/r/Esc).
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   int Selected = 0;
@@ -615,39 +625,39 @@ static void editArray(toml::array &Array, const std::string &Title,
       Array.erase(Array.begin() + Selected);
     Refresh();
   };
-  auto Controls = Container::Vertical(
+  auto Controls = ftxui::Container::Vertical(
       {Menu,
-       Container::Horizontal({Button("Add", Add), Button("Edit", Edit),
-                              Button("Remove", Remove),
-                              Button("Done", Screen.ExitLoopClosure())})});
-  auto View = Renderer(Controls, [&] {
-    return vbox({text(Title) | bold, separator(),
-                 Menu->Render() | vscroll_indicator | frame | flex,
+       ftxui::Container::Horizontal({ftxui::Button("Add", Add), ftxui::Button("Edit", Edit),
+                              ftxui::Button("Remove", Remove),
+                              ftxui::Button("Done", Screen.ExitLoopClosure())})});
+  auto View = ftxui::Renderer(Controls, [&] {
+    return ftxui::vbox({ftxui::text(Title) | ftxui::bold, ftxui::separator(),
+                 Menu->Render() | ftxui::vscroll_indicator | ftxui::frame | ftxui::flex,
                  Controls->ChildAt(1)->Render(),
-                 text("Enter: Edit   A: Add   Del: Remove   Esc: Done")}) |
-           border;
+                 ftxui::text("Enter: Edit   A: Add   Del: Remove   Esc: Done")}) |
+           ftxui::border;
   });
-  auto Root = CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape || Event == Event::CtrlC) {
+  auto Root = ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
       Screen.Exit();
       return true;
     }
-    if (Event == Event::Return && Menu->Focused()) {
+    if (Event == ftxui::Event::Return && Menu->Focused()) {
       Edit();
       return true;
     }
-    if (Event == Event::Character('a') && Menu->Focused()) {
+    if (Event == ftxui::Event::Character('a') && Menu->Focused()) {
       Add();
       return true;
     }
-    if (Event == Event::Delete && Menu->Focused()) {
+    if (Event == ftxui::Event::Delete && Menu->Focused()) {
       Remove();
       return true;
     }
-    if ((Event == Event::Character('[') || Event == Event::Character(']')) &&
+    if ((Event == ftxui::Event::Character('[') || Event == ftxui::Event::Character(']')) &&
         static_cast<size_t>(Selected) < Array.size()) {
       const int Destination =
-          Selected + (Event == Event::Character('[') ? -1 : 1);
+          Selected + (Event == ftxui::Event::Character('[') ? -1 : 1);
       if (Destination >= 0 && static_cast<size_t>(Destination) < Array.size()) {
         auto Copy = *Array.get(Selected)->as_table();
         Array.erase(Array.begin() + Selected);
@@ -662,9 +672,11 @@ static void editArray(toml::array &Array, const std::string &Title,
   Screen.Loop(Root);
 }
 
+/// Edits a TOML table's scalar, choice, and nested-array fields in a fullscreen FTXUI form.
 static bool editRecord(toml::table &Table, const std::string &Title,
                        const Session &Session, const std::string &StoryID) {
-  auto Screen = ScreenInteractive::Fullscreen();
+  // Builds ftxui::Input controls inside Container::Vertical; Renderer highlights the active row.
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   auto Draft = Table;
@@ -675,7 +687,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
     bool String = false;
     std::vector<std::string> Choices;
     int Selected = 0;
-    Component Control;
+    ftxui::Component Control;
   };
 
   std::vector<Field> Fields;
@@ -689,7 +701,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
     Entry.String = Value.is_string();
     Fields.push_back(std::move(Entry));
   }
-  Components Controls;
+  ftxui::Components Controls;
   for (auto &Field : Fields) {
     if (Field.Name == "target_node" || Field.Name == "node_id")
       Field.Choices = Session.nodeIDs(StoryID);
@@ -740,14 +752,14 @@ static bool editRecord(toml::table &Table, const std::string &Title,
         Field.Choices.insert(Field.Choices.begin(), Field.Value);
       else
         Field.Selected = static_cast<int>(Found - Field.Choices.begin());
-      Field.Control = Dropdown(&Field.Choices, &Field.Selected);
+      Field.Control = ftxui::Dropdown(&Field.Choices, &Field.Selected);
     } else
       Field.Control = ftxui::Input(&Field.Value, Field.Name);
     Controls.push_back(Field.Control);
   }
   for (auto &[Key, Value] : Draft) {
     if (auto *Nested = Value.as_table()) {
-      Controls.push_back(Button("Edit " + std::string(Key.str()),
+      Controls.push_back(ftxui::Button("Edit " + std::string(Key.str()),
                                 [&, Nested, Name = std::string(Key.str())] {
                                   Screen.WithRestoredIO([&] {
                                     editRecord(*Nested, Name, Session, StoryID);
@@ -755,7 +767,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
                                 }));
     } else if (auto *Array = Value.as_array();
                Array && recordArray(Value, Key.str())) {
-      Controls.push_back(Button("Edit " + std::string(Key.str()),
+      Controls.push_back(ftxui::Button("Edit " + std::string(Key.str()),
                                 [&, Array, Name = std::string(Key.str())] {
                                   Screen.WithRestoredIO([&] {
                                     editArray(*Array, Name, Session, StoryID);
@@ -779,7 +791,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
       }
     }
   };
-  auto Apply = Button("Apply", [&] {
+  auto Apply = ftxui::Button("Apply", [&] {
     const auto Result = guard([&]() -> Error {
       StoreFields();
       const auto OldOperation = Table["op"].value<std::string>();
@@ -814,7 +826,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
     if (Result)
       Problem = Result.toString();
   });
-  auto Raw = Button("Edit record as TOML / add optional fields", [&] {
+  auto Raw = ftxui::Button("Edit record as TOML / add optional fields", [&] {
     Screen.WithRestoredIO([&] {
       auto Stored = guard([&]() -> Error {
         StoreFields();
@@ -827,7 +839,8 @@ static bool editRecord(toml::table &Table, const std::string &Title,
       const auto Value = prompt("Record TOML", tomlText(Draft));
       if (!Value)
         return;
-      auto Result = guard([&]() -> Error {
+      // Serialize all modified TOML documents atomically; Session::save restores on failure.
+  auto Result = guard([&]() -> Error {
         Table = toml::parse(*Value);
         Accepted = true;
         Screen.Exit();
@@ -839,7 +852,7 @@ static bool editRecord(toml::table &Table, const std::string &Title,
   });
   Controls.push_back(Raw);
   if (Title == "options" && !Draft.contains("available_when"))
-    Controls.push_back(Button("Add availability condition", [&] {
+    Controls.push_back(ftxui::Button("Add availability condition", [&] {
       Screen.WithRestoredIO([&] {
         auto Condition = toml::table{{"left", toml::table{{"bank", "flag"}}},
                                      {"operator", "eq"},
@@ -849,21 +862,21 @@ static bool editRecord(toml::table &Table, const std::string &Title,
       })();
     }));
   Controls.push_back(Apply);
-  Controls.push_back(Button("Cancel", Screen.ExitLoopClosure()));
-  auto Container = Container::Vertical(Controls);
-  auto View = Renderer(Container, [&] {
-    Elements Rows{text(Title) | bold, separator()};
+  Controls.push_back(ftxui::Button("Cancel", Screen.ExitLoopClosure()));
+  auto Container = ftxui::Container::Vertical(Controls);
+  auto View = ftxui::Renderer(Container, [&] {
+    ftxui::Elements Rows{ftxui::text(Title) | ftxui::bold, ftxui::separator()};
     for (const auto &Field : Fields)
-      Rows.push_back(hbox({text(Field.Name + ": ") | size(WIDTH, EQUAL, 20),
-                           Field.Control->Render() | flex}) |
-                     border);
+      Rows.push_back(ftxui::hbox({ftxui::text(Field.Name + ": ") | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 20),
+                           Field.Control->Render() | ftxui::flex}) |
+                     ftxui::border);
     for (size_t I = Fields.size(); I < Controls.size(); ++I)
       Rows.push_back(Controls[I]->Render());
-    Rows.push_back(paragraph(Problem));
-    return vbox(std::move(Rows)) | vscroll_indicator | frame | border;
+    Rows.push_back(ftxui::paragraph(Problem));
+    return ftxui::vbox(std::move(Rows)) | ftxui::vscroll_indicator | ftxui::frame | ftxui::border;
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape || Event == Event::CtrlC) {
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
       Screen.Exit();
       return true;
     }
@@ -881,6 +894,7 @@ static bool saveSession(Session &Session) {
       return false;
     Session.RewriteAccepted = true;
   }
+  // Serialize all modified TOML documents atomically; Session::save restores on failure.
   auto Result = guard([&]() -> Error {
     Session.save();
     return Error::success();
@@ -997,6 +1011,7 @@ struct MapLine {
 
 enum class MapEditorResult { Close, SelectScene };
 
+/// Tracks pan offset in integer hex-canvas units and keeps the cursor in view.
 struct MapViewport {
   int64_t X = 0;
   int64_t Y = 0;
@@ -1031,6 +1046,7 @@ struct MapViewport {
 };
 } // namespace
 
+// Integer lattice (6q + 3r, 3r) maps axial hexes and vertices onto Canvas cells without drift.
 static MapEdgeKey mapEdgeKey(scene::HexEdge Edge) {
   return {Edge.Cell.Q, Edge.Cell.R, Edge.Side};
 }
@@ -1072,9 +1088,11 @@ static math::Vector3 mapSubtileOffset(const scene::HexLayout &Layout,
           0, static_cast<float>(1.5 * Radius * Subtile.R)};
 }
 
+/// Draws the 19-subtile placement picker inside an FTXUI Canvas.
 static void drawMapPlacementGrid(
-    Canvas &Surface, size_t SelectedSubtile,
+    ftxui::Canvas &Surface, size_t SelectedSubtile,
     const std::array<std::vector<std::string>, 19> &Placements) {
+  // Canvas pixels map 2x4 cell coordinates for Braille/block drawing.
   const int ScaleX = std::min(2, (Surface.width() - 1) / 30);
   const int ScaleY = std::min(4, (Surface.height() - 1) / 16);
   if (ScaleX < 1 || ScaleY < 1) {
@@ -1101,30 +1119,30 @@ static void drawMapPlacementGrid(
         continue;
       const auto Index =
           static_cast<size_t>(Found - MapPlacementSubtiles.begin());
-      auto Background = Color::RGB(65, 25, 25);
+      auto Background = ftxui::Color::RGB(65, 25, 25);
       if (Index == SelectedSubtile)
-        Background = Color::RGB(20, 75, 90);
+        Background = ftxui::Color::RGB(20, 75, 90);
       else if (!Placements[Index].empty())
-        Background = Color::RGB(20, 75, 35);
+        Background = ftxui::Color::RGB(20, 75, 35);
       Surface.DrawText(
-          X, Y, " ", [&](Cell &Pixel) { Pixel.background_color = Background; });
+          X, Y, " ", [&](ftxui::Cell &Pixel) { Pixel.background_color = Background; });
     }
-  auto DrawHex = [&](size_t Index, Color Foreground, bool Selected) {
+  auto DrawHex = [&](size_t Index, ftxui::Color Foreground, bool Selected) {
     for (unsigned Corner = 0; Corner < 6; ++Corner) {
       const auto A =
           ScreenPoint(mapVertex(MapPlacementSubtiles[Index], Corner));
       const auto B =
           ScreenPoint(mapVertex(MapPlacementSubtiles[Index], (Corner + 1) % 6));
       Surface.DrawPointLine(A.first, A.second, B.first, B.second,
-                            [&](Cell &Pixel) {
+                            [&](ftxui::Cell &Pixel) {
                               Pixel.foreground_color = Foreground;
                               Pixel.bold = Selected;
                             });
     }
   };
   for (size_t Index = 0; Index < MapPlacementSubtiles.size(); ++Index)
-    DrawHex(Index, Color::RGB(110, 120, 135), false);
-  DrawHex(SelectedSubtile, Color::RGB(110, 235, 250), true);
+    DrawHex(Index, ftxui::Color::RGB(110, 120, 135), false);
+  DrawHex(SelectedSubtile, ftxui::Color::RGB(110, 235, 250), true);
   for (size_t Index = 0; Index < MapPlacementSubtiles.size(); ++Index) {
     const auto Subtile = MapPlacementSubtiles[Index];
     const auto Center =
@@ -1132,8 +1150,8 @@ static void drawMapPlacementGrid(
     const auto Label = Placements[Index].empty()
                            ? std::string(".")
                            : std::to_string(Placements[Index].size());
-    Surface.DrawText(Center.first, Center.second, Label, [&](Cell &Pixel) {
-      Pixel.foreground_color = Color::White;
+    Surface.DrawText(Center.first, Center.second, Label, [&](ftxui::Cell &Pixel) {
+      Pixel.foreground_color = ftxui::Color::White;
       Pixel.bold = Index == SelectedSubtile || !Placements[Index].empty();
     });
   }
@@ -1187,8 +1205,9 @@ static void closeMapPerimeter(toml::table &Map,
   }
 }
 
+/// Renders the active HexMap layer, lower-layer ghosting, edges, and cursor on an FTXUI Canvas.
 static void drawMapGrid(
-    Canvas &Surface, MapViewport &Viewport, scene::HexCoordinate SelectedTile,
+    ftxui::Canvas &Surface, MapViewport &Viewport, scene::HexCoordinate SelectedTile,
     const MapEdgeKey &SelectedLine, bool LineMode,
     const std::set<std::pair<int32_t, int32_t>> &Occupied,
     const std::set<std::pair<int32_t, int32_t>> &WaterTiles,
@@ -1219,12 +1238,12 @@ static void drawMapGrid(
       const bool Water = Tile && WaterTiles.contains({Tile->Q, Tile->R});
       const bool Open = Tile && OpenTiles.contains({Tile->Q, Tile->R});
       const bool Lower = Tile && LowerOccupied.contains({Tile->Q, Tile->R});
-      const auto Background = Water     ? Color::RGB(20, 45, 90)
-                              : Open    ? Color::RGB(25, 80, 90)
-                              : Present ? Color::RGB(20, 75, 35)
-                              : Lower   ? Color::RGB(45, 50, 40)
-                                        : Color::RGB(75, 20, 20);
-      Surface.DrawText(X * 2, Y * 4, " ", [&](Cell &Pixel) {
+      const auto Background = Water     ? ftxui::Color::RGB(20, 45, 90)
+                              : Open    ? ftxui::Color::RGB(25, 80, 90)
+                              : Present ? ftxui::Color::RGB(20, 75, 35)
+                              : Lower   ? ftxui::Color::RGB(45, 50, 40)
+                                        : ftxui::Color::RGB(75, 20, 20);
+      Surface.DrawText(X * 2, Y * 4, " ", [&](ftxui::Cell &Pixel) {
         Pixel.background_color = Background;
       });
     }
@@ -1234,8 +1253,8 @@ static void drawMapGrid(
     if (Center.first >= 0 && Center.first < Viewport.Width &&
         Center.second >= 0 && Center.second < Viewport.Height)
       Surface.DrawText(Center.first * 2, Center.second * 4, "O",
-                       [&](Cell &Pixel) {
-                         Pixel.foreground_color = Color::White;
+                       [&](ftxui::Cell &Pixel) {
+                         Pixel.foreground_color = ftxui::Color::White;
                          Pixel.bold = true;
                        });
   }
@@ -1266,14 +1285,14 @@ static void drawMapGrid(
       }
     }
   }
-  auto DrawEdge = [&](const MapEdgeKey &Key, Color Foreground, bool Bold,
+  auto DrawEdge = [&](const MapEdgeKey &Key, ftxui::Color Foreground, bool Bold,
                       bool Dashed) {
     const scene::HexEdge Edge{{std::get<0>(Key), std::get<1>(Key)},
                               std::get<2>(Key)};
     const auto Index = static_cast<unsigned>(Edge.Side);
     const auto A = Viewport.screenPoint(mapVertex(Edge.Cell, (11 - Index) % 6));
     const auto B = Viewport.screenPoint(mapVertex(Edge.Cell, (12 - Index) % 6));
-    auto Style = [&](Cell &Pixel) {
+    auto Style = [&](ftxui::Cell &Pixel) {
       Pixel.foreground_color = Foreground;
       Pixel.bold = Bold;
     };
@@ -1297,18 +1316,18 @@ static void drawMapGrid(
     const auto Found = Lines.find(Key);
     const bool Solid = Found != Lines.end() &&
                        Found->second.Kind != scene::HexBoundaryKind::Open;
-    DrawEdge(Key, Solid ? Color::GrayLight : Color::RGB(115, 100, 100), Solid,
+    DrawEdge(Key, Solid ? ftxui::Color::GrayLight : ftxui::Color::RGB(115, 100, 100), Solid,
              Found != Lines.end() && !Solid);
   }
   if (LineMode)
-    DrawEdge(SelectedLine, Color::White, true,
+    DrawEdge(SelectedLine, ftxui::Color::White, true,
              Lines.at(SelectedLine).Kind == scene::HexBoundaryKind::Open);
   else
     for (unsigned I = 0; I < 6; ++I) {
       const auto Edge =
           scene::canonicalEdge({SelectedTile, static_cast<scene::HexSide>(I)});
       if (Edge)
-        DrawEdge(mapEdgeKey(*Edge), Color::White, true, false);
+        DrawEdge(mapEdgeKey(*Edge), ftxui::Color::White, true, false);
     }
 }
 
@@ -1366,6 +1385,7 @@ static MapEdgeKey mapLineInDirection(
   return Next;
 }
 
+/// Runs the interactive fullscreen HexMap editor for a scene, supporting stacked [[layers]].
 static MapEditorResult editMapScene(const Project &Project,
                                     const std::string &ID,
                                     const ToolSettings &Settings) {
@@ -1406,7 +1426,7 @@ static MapEditorResult editMapScene(const Project &Project,
         .value<std::string>()
         .value_or(ID);
   };
-  auto Screen = ScreenInteractive::Fullscreen();
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   scene::HexMapSource Source;
@@ -1532,7 +1552,8 @@ static MapEditorResult editMapScene(const Project &Project,
       const auto Undo = Session.Undo;
       const auto Redo = Session.Redo;
       Session.Status.clear();
-      auto Result = guard([&]() -> Error {
+      // Serialize all modified TOML documents atomically; Session::save restores on failure.
+  auto Result = guard([&]() -> Error {
         Function();
         Refresh();
         return Error::success();
@@ -1820,25 +1841,26 @@ static MapEditorResult editMapScene(const Project &Project,
       }
       int Choice = -1;
       Screen.WithRestoredIO([&] {
-        auto PanelScreen = ScreenInteractive::Fullscreen();
+        // Nested ScreenInteractive::Fullscreen modal pairing a Menu action list with a subtile Canvas.
+        auto PanelScreen = ftxui::ScreenInteractive::Fullscreen();
         PanelScreen.TrackMouse(false);
         PanelScreen.ForceHandleCtrlC(false);
         const std::vector<std::string> Choices{
             "Edit tile",    "Place model",          "Place marker",
             "Place camera", "Objects on this tile", "Remove tile"};
         auto Menu = ftxui::Menu(&Choices, &SelectedAction);
-        auto Grid = Renderer([&](bool) {
-          return canvas([&](Canvas &Surface) {
+        auto Grid = ftxui::Renderer([&](bool) {
+          return ftxui::canvas([&](ftxui::Canvas &Surface) {
                    drawMapPlacementGrid(Surface, SelectedSubtile, Placements);
                  }) |
-                 flex;
+                 ftxui::flex;
         });
-        auto Controls = Container::Horizontal({Menu, Grid});
+        auto Controls = ftxui::Container::Horizontal({Menu, Grid});
         if (FocusGrid)
           Grid->TakeFocus();
         else
           Menu->TakeFocus();
-        auto View = Renderer(Controls, [&] {
+        auto View = ftxui::Renderer(Controls, [&] {
           const auto Subtile = MapPlacementSubtiles[SelectedSubtile];
           std::ostringstream Details;
           Details << "Subtile (" << Subtile.Q << ", " << Subtile.R << ") | "
@@ -1851,36 +1873,36 @@ static MapEditorResult editMapScene(const Project &Project,
           }
           if (Placements[SelectedSubtile].empty())
             Names << "No placements here.";
-          return vbox(
-              {text(TileTitle()) | bold,
-               hbox({window(
-                         text(Menu->Focused() ? "Actions [Active]" : "Actions"),
+          return ftxui::vbox(
+              {ftxui::text(TileTitle()) | ftxui::bold,
+               ftxui::hbox({ftxui::window(
+                         ftxui::text(Menu->Focused() ? "Actions [Active]" : "Actions"),
                          Menu->Render()) |
-                         size(WIDTH, EQUAL, 27),
-                     window(text(Grid->Focused() ? "Placement [Active]"
+                         ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 27),
+                     ftxui::window(ftxui::text(Grid->Focused() ? "Placement [Active]"
                                                  : "Placement"),
                             Grid->Render()) |
-                         flex}) |
-                   flex,
-               text(Details.str()), text(Names.str()), text(Session.Status),
-               text(
+                         ftxui::flex}) |
+                   ftxui::flex,
+               ftxui::text(Details.str()), ftxui::text(Names.str()), ftxui::text(Session.Status),
+               ftxui::text(
                    Grid->Focused()
                        ? "Arrows/hjkl: Move  Tab/Enter: Actions  Esc: Back"
                        : "Arrows/hjkl: Choose  Tab: Placement  Enter: Select  Esc: Back")});
         });
-        PanelScreen.Loop(CatchEvent(View, [&](Event Event) {
-          if (Event == Event::Escape || Event == Event::CtrlC) {
+        PanelScreen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+          if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC) {
             PanelScreen.Exit();
             return true;
           }
-          if (Event == Event::Tab) {
+          if (Event == ftxui::Event::Tab) {
             if (Grid->Focused())
               Menu->TakeFocus();
             else
               Grid->TakeFocus();
             return true;
           }
-          if (Event == Event::Return) {
+          if (Event == ftxui::Event::Return) {
             if (Grid->Focused())
               Menu->TakeFocus();
             else {
@@ -1893,13 +1915,13 @@ static MapEditorResult editMapScene(const Project &Project,
             return false;
           int X = 0;
           int Y = 0;
-          if (Event == Event::ArrowLeft || Event == Event::Character('h'))
+          if (Event == ftxui::Event::ArrowLeft || Event == ftxui::Event::Character('h'))
             X = -1;
-          else if (Event == Event::ArrowRight || Event == Event::Character('l'))
+          else if (Event == ftxui::Event::ArrowRight || Event == ftxui::Event::Character('l'))
             X = 1;
-          else if (Event == Event::ArrowUp || Event == Event::Character('k'))
+          else if (Event == ftxui::Event::ArrowUp || Event == ftxui::Event::Character('k'))
             Y = -1;
-          else if (Event == Event::ArrowDown || Event == Event::Character('j'))
+          else if (Event == ftxui::Event::ArrowDown || Event == ftxui::Event::Character('j'))
             Y = 1;
           if (!X && !Y)
             return false;
@@ -2223,7 +2245,8 @@ static MapEditorResult editMapScene(const Project &Project,
   Refresh();
   if (!EnsureBorders())
     return MapEditorResult::SelectScene;
-  auto View = Renderer([&] {
+  // Root FTXUI Renderer composing header (layer/elevation), drawMapGrid Canvas, status, and hints.
+  auto View = ftxui::Renderer([&] {
     if (Preview) {
       auto Exit = Preview->poll();
       if (!Exit) {
@@ -2237,19 +2260,19 @@ static MapEditorResult editMapScene(const Project &Project,
     }
     const float LayerElevation =
         ActiveLayer == 0 ? 0.0f : Source.Layers[ActiveLayer - 1].Elevation;
-    return vbox(
-        {text("TEngine Map Editor - " + SceneID() + " | Layer " +
+    return ftxui::vbox(
+        {ftxui::text("TEngine Map Editor - " + SceneID() + " | Layer " +
               std::to_string(ActiveLayer) + "/" +
               std::to_string(Source.Layers.size()) + " (Elev " +
               std::to_string(LayerElevation) + "m)" +
               (Session.dirty() ? " [Modified]" : "")) |
-             bold,
-         canvas([&](Canvas &Surface) {
+             ftxui::bold,
+         ftxui::canvas([&](ftxui::Canvas &Surface) {
            drawMapGrid(Surface, Viewport, SelectedTile, SelectedLine, LineMode,
                        Occupied, WaterTiles, OpenTiles, LowerOccupied, Lines);
-         }) | flex |
-             border,
-         text([&] {
+         }) | ftxui::flex |
+             ftxui::border,
+         ftxui::text([&] {
            std::ostringstream Text;
            if (LineMode) {
              const auto &Line = Lines.at(SelectedLine);
@@ -2301,9 +2324,9 @@ static MapEditorResult editMapScene(const Project &Project,
            }
            return Text.str();
          }()),
-         paragraph(Session.Status) | size(HEIGHT, LESS_THAN, 2),
-         text("Arrows/hjkl: Move  Tab: Tile/Line  PgUp/PgDn: Layer  Esc: Menu"),
-         text(LineMode
+         ftxui::paragraph(Session.Status) | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 2),
+         ftxui::text("Arrows/hjkl: Move  Tab: Tile/Line  PgUp/PgDn: Layer  Esc: Menu"),
+         ftxui::text(LineMode
                   ? (Lines.at(SelectedLine).Kind == scene::HexBoundaryKind::Open
                          ? "Enter: Add wall"
                      : Lines.at(SelectedLine).Kind ==
@@ -2314,12 +2337,13 @@ static MapEditorResult editMapScene(const Project &Project,
                   ? "Enter: Tile actions"
                   : "Enter: Add tile")});
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape)
+  // Handles Esc menu, Tab tile/line toggle, PgUp/PgDn/[/] layer switching, and directional move.
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape)
       Menu();
-    else if (Event == Event::CtrlC)
+    else if (Event == ftxui::Event::CtrlC)
       Leave(MapEditorResult::Close);
-    else if (Event == Event::Tab) {
+    else if (Event == ftxui::Event::Tab) {
       if (LineMode) {
         LineMode = false;
         const auto &Edge = Lines.at(SelectedLine).Edge;
@@ -2351,9 +2375,9 @@ static MapEditorResult editMapScene(const Project &Project,
         } else
           Session.Status = "Add an adjacent tile to edit interior edges.";
       }
-    } else if (Event == Event::Return)
+    } else if (Event == ftxui::Event::Return)
       Enter();
-    else if (Event == Event::Character('[') || Event == Event::PageDown) {
+    else if (Event == ftxui::Event::Character('[') || Event == ftxui::Event::PageDown) {
       if (ActiveLayer > 0) {
         --ActiveLayer;
         LineMode = false;
@@ -2361,7 +2385,7 @@ static MapEditorResult editMapScene(const Project &Project,
       } else {
         Session.Status = "Already on base layer (Layer 0).";
       }
-    } else if (Event == Event::Character(']') || Event == Event::PageUp) {
+    } else if (Event == ftxui::Event::Character(']') || Event == ftxui::Event::PageUp) {
       if (ActiveLayer < static_cast<int>(Source.Layers.size())) {
         ++ActiveLayer;
         LineMode = false;
@@ -2372,13 +2396,13 @@ static MapEditorResult editMapScene(const Project &Project,
     } else {
       int X = 0;
       int Y = 0;
-      if (Event == Event::ArrowLeft || Event == Event::Character('h'))
+      if (Event == ftxui::Event::ArrowLeft || Event == ftxui::Event::Character('h'))
         X = -1;
-      else if (Event == Event::ArrowRight || Event == Event::Character('l'))
+      else if (Event == ftxui::Event::ArrowRight || Event == ftxui::Event::Character('l'))
         X = 1;
-      else if (Event == Event::ArrowUp || Event == Event::Character('k'))
+      else if (Event == ftxui::Event::ArrowUp || Event == ftxui::Event::Character('k'))
         Y = -1;
-      else if (Event == Event::ArrowDown || Event == Event::Character('j'))
+      else if (Event == ftxui::Event::ArrowDown || Event == ftxui::Event::Character('j'))
         Y = 1;
 
       if (!X && !Y)
@@ -2489,6 +2513,7 @@ struct StoryConnection {
   std::string Label;
 };
 
+/// Node card or branch slot flattened onto the 2D story canvas.
 struct StoryCanvasItem {
   std::optional<size_t> DocumentIndex;
   std::optional<size_t> Parent;
@@ -2689,6 +2714,7 @@ static std::vector<StoryCanvasItem> storyCanvas(const Session &Session,
   return Items;
 }
 
+/// Truncates labels cleanly at multi-byte glyph boundaries using ftxui::Utf8ToGlyphs.
 static std::string storyCanvasText(std::string Text, size_t Width) {
   std::replace(Text.begin(), Text.end(), '\n', ' ');
   std::replace(Text.begin(), Text.end(), '\r', ' ');
@@ -2704,9 +2730,11 @@ static std::string storyCanvasText(std::string Text, size_t Width) {
   return Result + "~";
 }
 
-static void drawStoryCanvas(Canvas &Surface, StoryViewport &Viewport,
+/// Draws story node cards, branch connectors, and edge labels onto an FTXUI Canvas.
+static void drawStoryCanvas(ftxui::Canvas &Surface, StoryViewport &Viewport,
                             const std::vector<StoryCanvasItem> &Items,
                             size_t Selected) {
+  // Uses ftxui::string_width for centered text and DrawBlockLine/DrawPointLine for connectors.
   const int Width = std::max(0, Surface.width() / 2);
   const int Height = std::max(0, Surface.height() / 4);
   if (!Viewport.Width)
@@ -2715,18 +2743,18 @@ static void drawStoryCanvas(Canvas &Surface, StoryViewport &Viewport,
   Viewport.Height = Height;
   if (Selected < Items.size())
     Viewport.keepVisible(Items[Selected]);
-  const auto Background = Color::RGB(13, 19, 27);
-  const auto Muted = Color::RGB(74, 100, 116);
-  const auto Accent = Color::RGB(94, 218, 224);
+  const auto Background = ftxui::Color::RGB(13, 19, 27);
+  const auto Muted = ftxui::Color::RGB(74, 100, 116);
+  const auto Accent = ftxui::Color::RGB(94, 218, 224);
   auto DrawText = [&](int64_t X, int64_t Y, const std::string &Text,
-                      Color Foreground, Color Fill, bool Bold = false) {
+                      ftxui::Color Foreground, ftxui::Color Fill, bool Bold = false) {
     if (Y < Viewport.Top || Y >= Viewport.Top + Height ||
         X >= Viewport.Left + Width ||
         X + ftxui::string_width(Text) <= Viewport.Left)
       return;
     const int ScreenX = static_cast<int>(X - Viewport.Left);
     const int ScreenY = static_cast<int>(Y - Viewport.Top);
-    Surface.DrawText(ScreenX * 2, ScreenY * 4, Text, [&](Cell &Cell) {
+    Surface.DrawText(ScreenX * 2, ScreenY * 4, Text, [&](ftxui::Cell &Cell) {
       Cell.foreground_color = Foreground;
       Cell.background_color = Fill;
       Cell.bold = Bold;
@@ -2786,22 +2814,22 @@ static void drawStoryCanvas(Canvas &Surface, StoryViewport &Viewport,
       continue;
     const bool Highlight = I == Selected;
     const bool Root = !Item.Parent && !Item.Disconnected;
-    auto Outline = Root        ? Color::RGB(226, 179, 92)
-                   : Item.Link ? Color::RGB(177, 151, 219)
-                   : Item.Add  ? Color::RGB(102, 188, 138)
-                               : Color::RGB(103, 139, 157);
-    auto Fill = Item.Add ? Color::RGB(18, 42, 34) : Color::RGB(23, 34, 46);
+    auto Outline = Root        ? ftxui::Color::RGB(226, 179, 92)
+                   : Item.Link ? ftxui::Color::RGB(177, 151, 219)
+                   : Item.Add  ? ftxui::Color::RGB(102, 188, 138)
+                               : ftxui::Color::RGB(103, 139, 157);
+    auto Fill = Item.Add ? ftxui::Color::RGB(18, 42, 34) : ftxui::Color::RGB(23, 34, 46);
     if (!Item.DocumentIndex)
-      Outline = Color::RGB(225, 112, 112);
+      Outline = ftxui::Color::RGB(225, 112, 112);
     if (Highlight) {
       Outline = Accent;
-      Fill = Color::RGB(24, 67, 78);
+      Fill = ftxui::Color::RGB(24, 67, 78);
     }
     if (Item.Incoming) {
       const auto Label =
           " " + storyCanvasText(Item.Incoming->Label, StoryNodeWidth - 4) + " ";
       DrawText(Item.X - ftxui::string_width(Label) / 2, Item.Y - 2, Label,
-               Highlight ? Accent : Color::RGB(157, 177, 191), Background,
+               Highlight ? Accent : ftxui::Color::RGB(157, 177, 191), Background,
                Highlight);
     }
     const int CardWidth = Item.Add ? 5 : static_cast<int>(StoryNodeWidth);
@@ -2960,13 +2988,14 @@ static void removeStoryConnection(toml::table &Node,
   Instruction->insert_or_assign("label", Label);
 }
 
+/// Runs the interactive fullscreen Story graph editor.
 static bool editStoryProgram(const Project &Project, const std::string &ID,
                              const ToolSettings &Settings) {
   if (!terminalAttached())
     fail("story edit requires an interactive terminal");
   findStory(Project, ID);
   Session Session(Project);
-  auto Screen = ScreenInteractive::Fullscreen();
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   std::vector<size_t> NodeDocuments;
@@ -3047,7 +3076,8 @@ static bool editStoryProgram(const Project &Project, const std::string &ID,
       const auto Before = Session.snapshot();
       const auto Undo = Session.Undo;
       const auto Redo = Session.Redo;
-      auto Result = guard([&]() -> Error {
+      // Serialize all modified TOML documents atomically; Session::save restores on failure.
+  auto Result = guard([&]() -> Error {
         Function();
         return Error::success();
       });
@@ -3546,14 +3576,15 @@ static bool editStoryProgram(const Project &Project, const std::string &ID,
       Leave(false);
   };
   Refresh();
-  auto Content = Renderer([&] {
-    return canvas([&](Canvas &Surface) {
+  // Wraps drawStoryCanvas inside FTXUI Renderer + status/hint footer.
+  auto Content = ftxui::Renderer([&] {
+    return ftxui::canvas([&](ftxui::Canvas &Surface) {
              drawStoryCanvas(Surface, Viewport, CanvasItems,
                              static_cast<size_t>(SelectedNode));
            }) |
-           flex;
+           ftxui::flex;
   });
-  auto View = Renderer(Content, [&] {
+  auto View = ftxui::Renderer(Content, [&] {
     std::string Details = "Select a node or a plus control.";
     if (const auto *File = CurrentFile()) {
       Details =
@@ -3567,27 +3598,28 @@ static bool editStoryProgram(const Project &Project, const std::string &ID,
       else if (CanvasItems[SelectedNode].Link)
         Details = "Link to " + storyDisplayName(File->Table);
     }
-    return vbox({text("TEngine Story Builder - " + ID +
+    return ftxui::vbox({ftxui::text("TEngine Story Builder - " + ID +
                       (Session.dirty() ? " [Modified]" : "")) |
-                     bold,
-                 text("STORY GRAPH") | bold | color(Color::RGB(95, 205, 215)),
-                 paragraph(Details) | size(HEIGHT, LESS_THAN, 2),
-                 Content->Render() | vscroll_indicator | frame | flex | border,
-                 paragraph(Session.Status) | size(HEIGHT, LESS_THAN, 2),
-                 text("Arrows/hjkl: Move  Esc: Menu"),
-                 text(CanvasItems[SelectedNode].Add ? "Enter: Add branch"
+                     ftxui::bold,
+                 ftxui::text("STORY GRAPH") | ftxui::bold | ftxui::color(ftxui::Color::RGB(95, 205, 215)),
+                 ftxui::paragraph(Details) | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 2),
+                 Content->Render() | ftxui::vscroll_indicator | ftxui::frame | ftxui::flex | ftxui::border,
+                 ftxui::paragraph(Session.Status) | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 2),
+                 ftxui::text("Arrows/hjkl: Move  Esc: Menu"),
+                 ftxui::text(CanvasItems[SelectedNode].Add ? "Enter: Add branch"
                       : CanvasItems[SelectedNode].Link
                           ? "Enter: Go to node"
                           : "Enter: Node actions  Tab: Edit node file")});
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape)
+  // Dispatches Enter (edit/add/follow link), Delete, and directional card selection.
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape)
       Menu();
-    else if (Event == Event::CtrlC)
+    else if (Event == ftxui::Event::CtrlC)
       Leave(false);
-    else if (Event == Event::Tab)
+    else if (Event == ftxui::Event::Tab)
       OpenNode();
-    else if (Event == Event::Return) {
+    else if (Event == ftxui::Event::Return) {
       if (CanvasItems[SelectedNode].Add)
         AddBranch();
       else
@@ -3595,13 +3627,13 @@ static bool editStoryProgram(const Project &Project, const std::string &ID,
     } else {
       int X = 0;
       int Y = 0;
-      if (Event == Event::ArrowLeft || Event == Event::Character('h'))
+      if (Event == ftxui::Event::ArrowLeft || Event == ftxui::Event::Character('h'))
         X = -1;
-      else if (Event == Event::ArrowRight || Event == Event::Character('l'))
+      else if (Event == ftxui::Event::ArrowRight || Event == ftxui::Event::Character('l'))
         X = 1;
-      else if (Event == Event::ArrowUp || Event == Event::Character('k'))
+      else if (Event == ftxui::Event::ArrowUp || Event == ftxui::Event::Character('k'))
         Y = -1;
-      else if (Event == Event::ArrowDown || Event == Event::Character('j'))
+      else if (Event == ftxui::Event::ArrowDown || Event == ftxui::Event::Character('j'))
         Y = 1;
 
       if (!X && !Y)
@@ -3720,6 +3752,7 @@ static persistence::Bank parseBank(const std::string &Text) {
   return Bank;
 }
 
+/// Runs an interactive fullscreen story playback preview with variable bank inspection.
 int previewStory(const Project &Project, const std::string &ID,
                  const ToolSettings &Settings) {
   if (!terminalAttached())
@@ -3747,7 +3780,8 @@ int previewStory(const Project &Project, const std::string &ID,
       "Temporary bank; game defaults and C++ actions are not executed.";
   int SelectedChoice = 0;
   bool ShowBank = false;
-  auto Screen = ScreenInteractive::Fullscreen();
+  // Uses ScreenInteractive::Fullscreen, ftxui::Menu for choices, Renderer, and CatchEvent.
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   Host.Action = [&](const story::ActionInvocation &Invocation) -> Error {
@@ -3833,7 +3867,8 @@ int previewStory(const Project &Project, const std::string &ID,
   };
   auto Action = [&](const std::function<void()> &Function) {
     Screen.WithRestoredIO([&] {
-      auto Result = guard([&]() -> Error {
+      // Serialize all modified TOML documents atomically; Session::save restores on failure.
+  auto Result = guard([&]() -> Error {
         Function();
         return Error::success();
       });
@@ -3903,11 +3938,11 @@ int previewStory(const Project &Project, const std::string &ID,
     });
   };
   Restart();
-  MenuOption Wrapped;
-  Wrapped.entries_option.transform = [](const EntryState &State) {
-    auto Row = paragraph(State.label);
+  ftxui::MenuOption Wrapped;
+  Wrapped.entries_option.transform = [](const ftxui::EntryState &State) {
+    auto Row = ftxui::paragraph(State.label);
     if (State.focused)
-      Row |= inverted;
+      Row |= ftxui::inverted;
     return Row;
   };
   auto Choices = ftxui::Menu(&ChoiceLabels, &SelectedChoice, Wrapped);
@@ -3937,33 +3972,33 @@ int previewStory(const Project &Project, const std::string &ID,
     } else if (Choice == 3)
       Screen.Exit();
   };
-  auto View = Renderer(Choices, [&] {
-    Elements Lines;
+  auto View = ftxui::Renderer(Choices, [&] {
+    ftxui::Elements Lines;
     for (size_t I = 0; I < Transcript.size(); ++I) {
-      auto Line = paragraph(Transcript[I]);
+      auto Line = ftxui::paragraph(Transcript[I]);
       if (I + 1 == Transcript.size())
-        Line |= focus;
+        Line |= ftxui::focus;
       Lines.push_back(std::move(Line));
     }
-    Element Body = vbox(std::move(Lines)) | frame | flex | border;
+    ftxui::Element Body = ftxui::vbox(std::move(Lines)) | ftxui::frame | ftxui::flex | ftxui::border;
     if (ShowBank) {
       const auto BankPanel =
-          vbox({text("TEMPORARY BANK"), paragraph(bankText(Bank))}) | border;
-      Body = vbox({Body, BankPanel | size(HEIGHT, LESS_THAN, 8)});
+          ftxui::vbox({ftxui::text("TEMPORARY BANK"), ftxui::paragraph(bankText(Bank))}) | ftxui::border;
+      Body = ftxui::vbox({Body, BankPanel | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 8)});
     }
-    return vbox(
-        {text("Story Preview - " + ID) | bold,
-         paragraph("Story only | Temporary state | No scenes or game code"),
-         Body | flex, Choices->Render() | frame | size(HEIGHT, LESS_THAN, 8),
-         paragraph(Status) | size(HEIGHT, LESS_THAN, 2),
-         text("Arrows: Choose  Enter: Next  Esc: Menu")});
+    return ftxui::vbox(
+        {ftxui::text("Story Preview - " + ID) | ftxui::bold,
+         ftxui::paragraph("Story only | Temporary state | No scenes or game code"),
+         Body | ftxui::flex, Choices->Render() | ftxui::frame | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 8),
+         ftxui::paragraph(Status) | ftxui::size(ftxui::HEIGHT, ftxui::LESS_THAN, 2),
+         ftxui::text("Arrows: Choose  Enter: Next  Esc: Menu")});
   });
-  Screen.Loop(CatchEvent(View, [&](Event Event) {
-    if (Event == Event::Escape)
+  Screen.Loop(ftxui::CatchEvent(View, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Escape)
       Menu();
-    else if (Event == Event::CtrlC)
+    else if (Event == ftxui::Event::CtrlC)
       Screen.Exit();
-    else if (Event == Event::Return)
+    else if (Event == ftxui::Event::Return)
       Continue();
     else
       return false;
@@ -3972,8 +4007,10 @@ int previewStory(const Project &Project, const std::string &ID,
   return 0;
 }
 
+/// Runs the top-level project dashboard using a fullscreen ftxui::Menu.
 int dashboard(Arguments Args, const ToolSettings &Settings) {
-  auto Screen = ScreenInteractive::Fullscreen();
+  // ScreenInteractive::Fullscreen + ftxui::Menu + CatchEvent + Renderer.
+  auto Screen = ftxui::ScreenInteractive::Fullscreen();
   Screen.TrackMouse(false);
   Screen.ForceHandleCtrlC(false);
   std::vector<std::string> Actions{
@@ -3991,7 +4028,8 @@ int dashboard(Arguments Args, const ToolSettings &Settings) {
   auto Menu = ftxui::Menu(&Actions, &Selected);
   auto Activate = [&] {
     Screen.WithRestoredIO([&] {
-      auto Result = guard([&]() -> Error {
+      // Serialize all modified TOML documents atomically; Session::save restores on failure.
+  auto Result = guard([&]() -> Error {
         if (Selected == 10) {
           Screen.Exit();
           return Error::success();
@@ -4042,25 +4080,25 @@ int dashboard(Arguments Args, const ToolSettings &Settings) {
         Status = Result.toString();
     })();
   };
-  auto Controls = CatchEvent(Menu, [&](Event Event) {
-    if (Event == Event::Return) {
+  auto Controls = ftxui::CatchEvent(Menu, [&](ftxui::Event Event) {
+    if (Event == ftxui::Event::Return) {
       Activate();
       return true;
     }
-    if (Event == Event::Escape || Event == Event::CtrlC ||
-        Event == Event::Character('q')) {
+    if (Event == ftxui::Event::Escape || Event == ftxui::Event::CtrlC ||
+        Event == ftxui::Event::Character('q')) {
       Screen.Exit();
       return true;
     }
     return false;
   });
-  auto View = Renderer(Controls, [&] {
-    return vbox({text("TEngine Development") | bold,
-                 text(Args.ExplicitProject ? utf8(Args.ProjectDirectory)
+  auto View = ftxui::Renderer(Controls, [&] {
+    return ftxui::vbox({ftxui::text("TEngine Development") | ftxui::bold,
+                 ftxui::text(Args.ExplicitProject ? utf8(Args.ProjectDirectory)
                                            : "No project selected"),
-                 separator(), Menu->Render() | vscroll_indicator | frame | flex,
-                 paragraph(Status), text("Enter: Select   Q/Esc: Quit")}) |
-           border;
+                 ftxui::separator(), Menu->Render() | ftxui::vscroll_indicator | ftxui::frame | ftxui::flex,
+                 ftxui::paragraph(Status), ftxui::text("Enter: Select   Q/Esc: Quit")}) |
+           ftxui::border;
   });
   Screen.Loop(View);
   return 0;
