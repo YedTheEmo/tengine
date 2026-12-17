@@ -391,8 +391,7 @@ Globals globals(const Frame &Frame, VkExtent2D Extent);
 void recordShadow(Backend &GPU, Pipelines &Programs, Slot &Slot,
                   std::span<const WorldItem> Items);
 void recordLocalShadows(Backend &GPU, Pipelines &Programs, Slot &Slot,
-                        std::span<const WorldItem> Items,
-                        uint32_t TileCount);
+                        std::span<const WorldItem> Items, uint32_t TileCount);
 void recordWorld(Backend &GPU, Pipelines &Programs, Slot &Slot,
                  std::span<const WorldItem> Items);
 void recordOverlay(Backend &GPU, Pipelines &Programs, Slot &Slot,

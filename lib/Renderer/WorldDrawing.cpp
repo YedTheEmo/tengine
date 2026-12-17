@@ -131,9 +131,9 @@ static WorldItem sprite(const SpriteDraw &Draw, const Frame &Frame,
   }
   const auto Normal = take(math::normalized(
       take(math::rotate(Facing, Draw.Options.LightingNormal))));
-  Record.LightingNormal = {
-      Normal.X, Normal.Y, Normal.Z,
-      Draw.Options.AlphaBlend ? -1.0f : Draw.Options.AlphaCutoff};
+  Record.LightingNormal = {Normal.X, Normal.Y, Normal.Z,
+                           Draw.Options.AlphaBlend ? -1.0f
+                                                   : Draw.Options.AlphaCutoff};
   Record.Flags = {
       Group,
       Draw.Options.Shading == scene::SpriteShading::AuthoredColor ? 1u : 0u,
@@ -261,8 +261,9 @@ static math::Matrix4 perspectiveViewProjection(math::Vector3 Eye,
                                                float FovRadians, float Near,
                                                float Far) {
   const math::Vector3 Hint =
-      std::abs(Forward.Y) > 0.99f ? math::Vector3{0, 0, Forward.Y > 0 ? -1.0f : 1.0f}
-                                  : math::Vector3{0, 1, 0};
+      std::abs(Forward.Y) > 0.99f
+          ? math::Vector3{0, 0, Forward.Y > 0 ? -1.0f : 1.0f}
+          : math::Vector3{0, 1, 0};
   const auto Right = take(math::normalized(math::cross(Forward, Hint)));
   const auto Up = math::cross(Right, Forward);
   math::Matrix4 View;
@@ -480,10 +481,10 @@ void recordLocalShadows(Backend &GPU, Pipelines &Programs, Slot &Slot,
                           Programs.ShadowLayout, 0, 1, &Slot.SceneSet, 0,
                           nullptr);
   for (uint32_t Tile = 0; Tile < TileCount; ++Tile) {
-    const int32_t X =
-        static_cast<int32_t>((Tile % LocalShadowAtlasGrid) * LocalShadowTileSize);
-    const int32_t Y =
-        static_cast<int32_t>((Tile / LocalShadowAtlasGrid) * LocalShadowTileSize);
+    const int32_t X = static_cast<int32_t>((Tile % LocalShadowAtlasGrid) *
+                                           LocalShadowTileSize);
+    const int32_t Y = static_cast<int32_t>((Tile / LocalShadowAtlasGrid) *
+                                           LocalShadowTileSize);
     const VkViewport Viewport{static_cast<float>(X),
                               static_cast<float>(Y),
                               static_cast<float>(LocalShadowTileSize),
@@ -501,8 +502,8 @@ void recordLocalShadows(Backend &GPU, Pipelines &Programs, Slot &Slot,
       vkCmdBindVertexBuffers(Slot.Command, 0, 1,
                              &Item.Geometry->Vertices->Handle, &Offset);
       vkCmdBindDescriptorSets(Slot.Command, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              Programs.ShadowLayout, 1, 1, &Item.Surface->Set, 0,
-                              nullptr);
+                              Programs.ShadowLayout, 1, 1, &Item.Surface->Set,
+                              0, nullptr);
       const DrawPushData Push{I, Tile + 1};
       vkCmdPushConstants(Slot.Command, Programs.ShadowLayout,
                          VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Push), &Push);

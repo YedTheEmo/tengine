@@ -138,7 +138,8 @@ Error validate(const PointLight &Light) {
 
 Error validate(const SpotLight &Light) {
   if (!math::isFinite(Light.Position) || !math::isFinite(Light.Direction))
-    return makeError("tengine: spot light position and direction must be finite");
+    return makeError(
+        "tengine: spot light position and direction must be finite");
   if (!math::normalized(Light.Direction))
     return makeError("tengine: spot light direction must be non-zero");
   if (!std::isfinite(Light.Range) || Light.Range <= 0)

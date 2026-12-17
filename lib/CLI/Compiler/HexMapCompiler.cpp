@@ -308,9 +308,8 @@ struct Baker {
       throw BuildFailure{
           makeError("tengine: placement references missing tile")};
     const auto Mesh = terrain(*Found->second);
-    const auto Center =
-        take(tileToWorld(Source.Layout, {Position.Cell, {}})) -
-        Source.Layout.Origin;
+    const auto Center = take(tileToWorld(Source.Layout, {Position.Cell, {}})) -
+                        Source.Layout.Origin;
     const double X = double(Center.X) + Position.LocalOffset.X;
     const double Z = double(Center.Z) + Position.LocalOffset.Z;
     for (size_t Index = 0; Index < Mesh.Indices.size(); Index += 3) {
@@ -351,7 +350,8 @@ struct Baker {
     return WorldPosition;
   }
 
-  assets::MeshData terrainUnderslab(const HexCell &Cell, float Thickness) const {
+  assets::MeshData terrainUnderslab(const HexCell &Cell,
+                                    float Thickness) const {
     assets::MeshData Mesh;
     const auto &Points = Corners.at(key(Cell.Coordinate));
     const math::Vector3 Center =
@@ -405,8 +405,7 @@ struct Baker {
         take(math::normalized(Profile[2].Position - Profile[0].Position));
     const float HalfThickness =
         Boundary.Thickness.value_or(Source.Defaults.WallThickness) * .5f;
-    const float WallHeight =
-        Boundary.Height.value_or(DefaultWallHeight);
+    const float WallHeight = Boundary.Height.value_or(DefaultWallHeight);
     for (unsigned I = 0; I < 2; ++I) {
       auto BottomA = Profile[I].Position;
       auto BottomB = Profile[I + 1].Position;
@@ -560,8 +559,7 @@ struct Baker {
       if (Boundary.Kind == HexBoundaryKind::Open)
         continue;
       const auto Cap = nearestOverheadCeiling(FirstUpperLayer, Boundary.Edge);
-      const auto Mesh =
-          boundaryMesh(Boundary, true, DefaultWallHeight, Cap);
+      const auto Mesh = boundaryMesh(Boundary, true, DefaultWallHeight, Cap);
       if (Mesh.Indices.empty())
         continue;
       const auto Material = Materials.at(
@@ -633,7 +631,8 @@ struct Baker {
           assets::ModelRequest{take(assets::vfs::Path::parse(Path))});
   }
 
-  void placementsForLayer(assets::AssetManager &Assets, assets::AssetScope &Scope,
+  void placementsForLayer(assets::AssetManager &Assets,
+                          assets::AssetScope &Scope,
                           const std::vector<HexModelPlacement> &LayerModels,
                           const std::vector<HexMarker> &LayerMarkers,
                           const std::vector<HexCameraMarker> &LayerCameras) {

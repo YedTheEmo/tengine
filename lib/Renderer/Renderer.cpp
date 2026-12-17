@@ -202,9 +202,8 @@ Error Renderer::present(const Frame &Frame) {
     if (SpotBytes > Properties.limits.maxStorageBufferRange)
       return makeError(
           "tengine: frame spot lights exceed device storage-buffer range");
-    const auto LocalShadowBytes =
-        std::max<size_t>(LocalShadows.size(), 1) *
-        sizeof(detail::LocalShadowRecord);
+    const auto LocalShadowBytes = std::max<size_t>(LocalShadows.size(), 1) *
+                                  sizeof(detail::LocalShadowRecord);
     GPU.ensureBuffer(Slot.GlobalBuffer, sizeof(Globals),
                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     GPU.ensureBuffer(Slot.Records, RecordBytes,
@@ -223,11 +222,11 @@ Error Renderer::present(const Frame &Frame) {
     Slot.GlobalBuffer->write(&Globals, sizeof(Globals));
     Slot.PointLightBuffer->write(
         Lights.data(), Lights.size() * sizeof(detail::PointLightRecord));
-    Slot.SpotLightBuffer->write(
-        Spots.data(), Spots.size() * sizeof(detail::SpotLightRecord));
-    Slot.LocalShadowBuffer->write(
-        LocalShadows.data(),
-        LocalShadows.size() * sizeof(detail::LocalShadowRecord));
+    Slot.SpotLightBuffer->write(Spots.data(),
+                                Spots.size() * sizeof(detail::SpotLightRecord));
+    Slot.LocalShadowBuffer->write(LocalShadows.data(),
+                                  LocalShadows.size() *
+                                      sizeof(detail::LocalShadowRecord));
     Slot.EnvironmentBuffer->write(&Environment, sizeof(Environment));
     Slot.QuadVertices->write(Vertices.data(),
                              Vertices.size() * sizeof(detail::QuadVertexData));
@@ -253,9 +252,8 @@ Error Renderer::present(const Frame &Frame) {
 
       // Render shadow map and world attachments first; composite into PostImage.
       detail::recordShadow(GPU, *State->Programs, Slot, World);
-      detail::recordLocalShadows(
-          GPU, *State->Programs, Slot, World,
-          static_cast<uint32_t>(LocalShadows.size()));
+      detail::recordLocalShadows(GPU, *State->Programs, Slot, World,
+                                 static_cast<uint32_t>(LocalShadows.size()));
       detail::recordWorld(GPU, *State->Programs, Slot, World);
       VkClearValue Clear{};
       std::copy(Frame.ClearColor.begin(), Frame.ClearColor.end(),

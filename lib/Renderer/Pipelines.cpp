@@ -24,8 +24,8 @@ void Pipelines::clear() {
   for (auto &[Key, Pipeline] : CustomPost)
     vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   CustomPost.clear();
-  for (auto *Pipeline :
-       {Surface, SurfaceBlend, Shadow, Composite, Quad, QuadComposite, Sky, Post})
+  for (auto *Pipeline : {Surface, SurfaceBlend, Shadow, Composite, Quad,
+                         QuadComposite, Sky, Post})
     if (Pipeline)
       vkDestroyPipeline(GPU.Device, Pipeline, nullptr);
   Post = VK_NULL_HANDLE;

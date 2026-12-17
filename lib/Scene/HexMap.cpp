@@ -317,13 +317,13 @@ Error validate(const HexMapSource &Source) {
   std::set<std::string> ObjectIDs;
   std::set<std::string> Markers;
   std::set<std::string> Cameras;
-  auto ValidateLayer =
-      [&](float Elevation, const std::vector<HexCell> &LayerCells,
-          const std::vector<HexBoundary> &LayerEdges,
-          const std::vector<HexModelPlacement> &LayerModels,
-          const std::vector<HexMarker> &LayerMarkers,
-          const std::vector<HexCameraMarker> &LayerCameras,
-          float &MaxHeight) -> Error {
+  auto ValidateLayer = [&](float Elevation,
+                           const std::vector<HexCell> &LayerCells,
+                           const std::vector<HexBoundary> &LayerEdges,
+                           const std::vector<HexModelPlacement> &LayerModels,
+                           const std::vector<HexMarker> &LayerMarkers,
+                           const std::vector<HexCameraMarker> &LayerCameras,
+                           float &MaxHeight) -> Error {
     std::set<std::pair<int32_t, int32_t>> Cells;
     MaxHeight = -std::numeric_limits<float>::infinity();
     for (const auto &Cell : LayerCells) {
@@ -403,14 +403,15 @@ Error validate(const HexMapSource &Source) {
   };
 
   float PrevMaxHeight = 0;
-  if (auto Failure = ValidateLayer(0.0f, Source.Cells, Source.EdgeOverrides,
-                                   Source.Models, Source.Markers,
-                                   Source.Cameras, PrevMaxHeight))
+  if (auto Failure =
+          ValidateLayer(0.0f, Source.Cells, Source.EdgeOverrides, Source.Models,
+                        Source.Markers, Source.Cameras, PrevMaxHeight))
     return Failure;
   constexpr float FloorThickness = 0.2f;
   for (const auto &Layer : Source.Layers) {
     if (Layer.Cells.empty() || !std::isfinite(Layer.Elevation))
-      return makeError("tengine: stacked layer requires cells and finite elevation");
+      return makeError(
+          "tengine: stacked layer requires cells and finite elevation");
     if (Layer.WallHeight &&
         (!std::isfinite(*Layer.WallHeight) || *Layer.WallHeight <= 0))
       return makeError("tengine: invalid stacked layer wall height");
@@ -418,10 +419,9 @@ Error validate(const HexMapSource &Source) {
       return makeError(
           "tengine: upper layer elevation must clear lower layer terrain");
     float LayerMaxHeight = 0;
-    if (auto Failure =
-            ValidateLayer(Layer.Elevation, Layer.Cells, Layer.EdgeOverrides,
-                          Layer.Models, Layer.Markers, Layer.Cameras,
-                          LayerMaxHeight))
+    if (auto Failure = ValidateLayer(
+            Layer.Elevation, Layer.Cells, Layer.EdgeOverrides, Layer.Models,
+            Layer.Markers, Layer.Cameras, LayerMaxHeight))
       return Failure;
     PrevMaxHeight = LayerMaxHeight;
   }

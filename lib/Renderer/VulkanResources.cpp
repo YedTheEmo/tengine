@@ -308,10 +308,9 @@ Backend::texture(const Image &Source, const assets::TextureOptions &Options) {
                            ? VK_SAMPLER_MIPMAP_MODE_NEAREST
                            : VK_SAMPLER_MIPMAP_MODE_LINEAR;
   Sampler.minLod = 0.0f;
-  Sampler.maxLod =
-      Options.Mipmaps && Source.MipLevels > 0
-          ? static_cast<float>(Source.MipLevels - 1)
-          : 0.0f;
+  Sampler.maxLod = Options.Mipmaps && Source.MipLevels > 0
+                       ? static_cast<float>(Source.MipLevels - 1)
+                       : 0.0f;
   Sampler.addressModeU = Wrap(Options.U);
   Sampler.addressModeV = Wrap(Options.V);
   Sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;

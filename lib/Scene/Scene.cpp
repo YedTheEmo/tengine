@@ -1325,11 +1325,12 @@ Error Scene::emitParticles(uint32_t Count,
     Particle.Frame = Options.Frame;
     Particle.PreviousPosition = Options.Position;
     Particle.Position = Options.Position;
-    Particle.Velocity = {
-        Options.Velocity.X + Unit(State->ParticleRng) * Options.VelocitySpread.X,
-        Options.Velocity.Y + Unit(State->ParticleRng) * Options.VelocitySpread.Y,
-        Options.Velocity.Z +
-            Unit(State->ParticleRng) * Options.VelocitySpread.Z};
+    Particle.Velocity = {Options.Velocity.X + Unit(State->ParticleRng) *
+                                                  Options.VelocitySpread.X,
+                         Options.Velocity.Y + Unit(State->ParticleRng) *
+                                                  Options.VelocitySpread.Y,
+                         Options.Velocity.Z + Unit(State->ParticleRng) *
+                                                  Options.VelocitySpread.Z};
     Particle.Gravity = Options.Gravity;
     const float Variance = Unit(State->ParticleRng) * Options.LifetimeVariance;
     Particle.Lifetime = std::max(0.05f, Options.Lifetime + Variance);
@@ -1361,8 +1362,8 @@ Scene::particleSnapshots(float Interpolation) const {
   std::vector<ParticleSnapshot> Result;
   Result.reserve(State->Particles.size());
   for (const auto &Particle : State->Particles) {
-    const float Life =
-        std::clamp(Particle.Age / std::max(Particle.Lifetime, 1e-4f), 0.0f, 1.0f);
+    const float Life = std::clamp(
+        Particle.Age / std::max(Particle.Lifetime, 1e-4f), 0.0f, 1.0f);
     const float Scale = std::max(
         Particle.StartScale + (Particle.EndScale - Particle.StartScale) * Life,
         1e-4f);
@@ -1378,8 +1379,8 @@ Scene::particleSnapshots(float Interpolation) const {
     Snapshot.Options.Size = {1, 1};
     Snapshot.Options.Pivot = {0.5f, 0.5f};
     Snapshot.Options.Orientation = Particle.Orientation;
-    Snapshot.Options.Shading = Particle.Unlit ? SpriteShading::AuthoredColor
-                                              : SpriteShading::CelLit;
+    Snapshot.Options.Shading =
+        Particle.Unlit ? SpriteShading::AuthoredColor : SpriteShading::CelLit;
     for (size_t C = 0; C < 4; ++C)
       Snapshot.Options.Tint[C] =
           Particle.StartColor[C] +
@@ -1433,8 +1434,7 @@ Error Scene::addDecal(const DecalOptions &Options) {
       return Rot.takeError();
     Align = *Rot;
   }
-  auto Roll =
-      math::Quaternion::fromEulerDegrees(0, 0, Options.RotationDegrees);
+  auto Roll = math::Quaternion::fromEulerDegrees(0, 0, Options.RotationDegrees);
   if (!Roll)
     return Roll.takeError();
   auto Facing = math::normalized(Align * *Roll);

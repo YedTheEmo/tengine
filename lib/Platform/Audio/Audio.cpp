@@ -158,8 +158,8 @@ struct AudioService::Impl {
     auto ForwardNorm = math::normalized(State.ListenerState.Forward);
     const math::Vector3 ListenerForward =
         ForwardNorm ? *ForwardNorm : math::Vector3{0, 0, -1};
-    auto RightNorm = math::normalized(
-        math::cross(ListenerForward, State.ListenerState.Up));
+    auto RightNorm =
+        math::normalized(math::cross(ListenerForward, State.ListenerState.Up));
     const math::Vector3 ListenerRight =
         RightNorm ? *RightNorm : math::Vector3{1, 0, 0};
 
@@ -238,8 +238,8 @@ struct AudioService::Impl {
           Voice.FrameCursor += static_cast<double>(Voice.Pitch);
           if (Voice.FrameCursor >= static_cast<double>(FrameCount)) {
             if (Voice.Loop)
-              Voice.FrameCursor = std::fmod(Voice.FrameCursor,
-                                            static_cast<double>(FrameCount));
+              Voice.FrameCursor =
+                  std::fmod(Voice.FrameCursor, static_cast<double>(FrameCount));
             else {
               Voice.Playback = PlaybackState::Stopped;
               break;
@@ -250,7 +250,8 @@ struct AudioService::Impl {
 
       // Apply master volume and soft-limit the mixed output.
       for (size_t I = 0; I < Count; ++I)
-        Output[I] = static_cast<float>(std::tanh(Mixed[I] * State.MasterVolume));
+        Output[I] =
+            static_cast<float>(std::tanh(Mixed[I] * State.MasterVolume));
       if (!SDL_PutAudioStreamData(Stream, Output.data(),
                                   static_cast<int>(Count * sizeof(float)))) {
         State.Failed = true;
